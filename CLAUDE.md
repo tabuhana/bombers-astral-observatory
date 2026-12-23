@@ -53,9 +53,7 @@ crates/cup/tests/         the real `cup` with a real Astral
 - Every sign-in keeps the device's name and kind, for the list of devices that comes later.
 - Being connected is being online. It is only in memory, and never logged.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
-- Its address is `https://bombers.hanascript.com`, the same as today's server. Everything
-  Astral answers starts with `/api`, which today's server doesn't use, so Caddy can tell
-  them apart until today's server goes.
+- Its address is `https://astral.hanascript.com`, apart from today's server.
 - A new `FromAstral` message has to be one an older `cup` can ignore.
 
 ## Rules

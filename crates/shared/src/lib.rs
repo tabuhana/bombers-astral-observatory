@@ -12,11 +12,11 @@ use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
 
 /// Where a browser goes to sign in, with `Start` in the address.
-pub const SIGN_IN: &str = "/api/sign-in";
+pub const SIGN_IN: &str = "/sign-in";
 /// Where `cup` trades a `Claim` for its key.
-pub const CLAIM: &str = "/api/sign-in/claim";
+pub const CLAIM: &str = "/sign-in/claim";
 /// The line `cup` holds open while it is on, with its key as the bearer.
-pub const CONNECT: &str = "/api/connect";
+pub const CONNECT: &str = "/connect";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Start {

@@ -84,9 +84,9 @@ impl Astral {
 pub fn routes(astral: impl Into<Arc<Astral>>) -> Router {
     let astral = astral.into();
     Router::new()
-        .route("/api/health", get(health))
+        .route("/health", get(health))
         .route(SIGN_IN, get(sign_in::start))
-        .route("/api/sign-in/back", get(sign_in::back))
+        .route("/sign-in/back", get(sign_in::back))
         .route(CLAIM, post(sign_in::claim))
         .route(CONNECT, get(connect))
         // An open line has already answered by the time this could cut it.

@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::{Discord, Sites};
 
-const BACK: &str = "/api/sign-in/back";
+const BACK: &str = "/sign-in/back";
 
 #[derive(Debug)]
 pub struct Settings {
@@ -44,7 +44,7 @@ impl Settings {
             .filter(|address| address.scheme() == "https" && address.path() == "/");
         if parsed_address.is_none() && !address.is_empty() {
             wrong.push(format!(
-                "ASTRAL_ADDRESS is {address}; it should look like https://bombers.example.com"
+                "ASTRAL_ADDRESS is {address}; it should look like https://astral.example.com"
             ));
         }
 
@@ -78,7 +78,7 @@ mod tests {
         let value = match name {
             "ASTRAL_PORT" => "4000",
             "ASTRAL_DATA" => "/home/astral/data",
-            "ASTRAL_ADDRESS" => "https://bombers.example.com",
+            "ASTRAL_ADDRESS" => "https://astral.example.com",
             "DISCORD_ID" => "1",
             "DISCORD_SECRET" => "s",
             _ => return None,
@@ -98,7 +98,7 @@ mod tests {
     fn everything_wrong_is_said_at_once() {
         let wrong = Settings::read(|name| match name {
             "ASTRAL_PORT" => Some("many".to_string()),
-            "ASTRAL_ADDRESS" => Some("http://bombers.example.com".to_string()),
+            "ASTRAL_ADDRESS" => Some("http://astral.example.com".to_string()),
             "DISCORD_SECRET" => Some(" ".to_string()),
             _ => good(name),
         })

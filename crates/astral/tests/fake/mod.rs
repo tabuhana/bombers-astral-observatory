@@ -68,7 +68,7 @@ impl Fake {
             page: format!("{site}/authorize"),
             api: site,
         };
-        let back = format!("http://{address}/api/sign-in/back");
+        let back = format!("http://{address}/sign-in/back");
         let asking = Discord::new("astral".into(), "secret".into(), back, sites).unwrap();
         let astral = Arc::new(change(Astral::new(store.clone(), asking)));
 
@@ -153,7 +153,7 @@ async fn token(headers: HeaderMap, Form(sent): Form<Fields>) -> Result<Json<Valu
     let good = headers["authorization"] == "Basic YXN0cmFsOnNlY3JldA=="
         && sent["code"] == "from-discord"
         && sent["grant_type"] == "authorization_code"
-        && sent["redirect_uri"].ends_with("/api/sign-in/back");
+        && sent["redirect_uri"].ends_with("/sign-in/back");
     good.then(|| Json(json!({ "access_token": "token" })))
         .ok_or(StatusCode::BAD_REQUEST)
 }

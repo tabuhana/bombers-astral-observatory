@@ -179,7 +179,7 @@ async fn anything_but_a_clear_yes_is_a_no() {
     fake.discord.says_no.store(true, Ordering::SeqCst);
     assert_eq!(approve(&fake, "mine").await, None);
 
-    let made_up = fake.url("/api/sign-in/back?state=made-up&code=from-discord");
+    let made_up = fake.url("/sign-in/back?state=made-up&code=from-discord");
     let answer = browser().get(made_up).send().await.unwrap();
     assert_eq!(answer.status(), StatusCode::BAD_REQUEST);
 }
@@ -260,7 +260,7 @@ async fn a_sign_in_no_cup_would_ask_for_is_refused() {
 /// Anyone can call, so every door counts, and before anyone is signed in.
 #[tokio::test]
 async fn a_stranger_calling_too_often_is_stopped_at_every_door() {
-    for door in ["/api/health", SIGN_IN, "/api/sign-in/back", CLAIM, CONNECT] {
+    for door in ["/health", SIGN_IN, "/sign-in/back", CLAIM, CONNECT] {
         let fake = Fake::start_with(|astral| astral.with_limit(Limit::new(2))).await;
         let door = fake.url(door);
         let call = async || browser().get(&door).send().await.unwrap().status();
