@@ -1,0 +1,74 @@
+//! Everything `cup` and Astral send each other, written once so they can't disagree.
+
+mod secret;
+
+use serde::{Deserialize, Serialize};
+
+use secret::FINGERPRINT;
+pub use secret::{fingerprint, new_secret};
+
+/// Where a browser goes to sign in, with `Start` in the address.
+pub const SIGN_IN: &str = "/sign-in";
+/// Where `cup` trades a `Claim` for `SignedIn`.
+pub const CLAIM: &str = "/sign-in/claim";
+/// The line `cup` holds open while it is on, with its key as the bearer.
+pub const CONNECT: &str = "/connect";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Start {
+    /// Where `cup` waits on its own computer for the browser to come back.
+    pub port: u16,
+    /// The fingerprint of a secret only this `cup` has.
+    pub proof: String,
+}
+
+impl Start {
+    /// Whether a `cup` could have asked this. Anyone can call Astral.
+    pub fn makes_sense(&self) -> bool {
+        self.port >= 1024 && self.proof.len() == FINGERPRINT
+    }
+}
+
+/// What the browser brings back to `cup`, in the address.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Back {
+    /// Missing when signing in didn't work.
+    pub code: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Claim {
+    pub code: String,
+    /// What `Start::proof` is the fingerprint of.
+    pub secret: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SignedIn {
+    pub key: String,
+    pub name: String,
+}
+
+/// What Astral says over the open line.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "says", rename_all = "kebab-case")]
+pub enum FromAstral {
+    /// Always first.
+    Hello { name: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_goes_over_the_line_keeps_its_shape() {
+        let hello = FromAstral::Hello {
+            name: "Anju".to_string(),
+        };
+        let text = r#"{"says":"hello","name":"Anju"}"#;
+
+        assert_eq!(serde_json::to_string(&hello).unwrap(), text);
+        assert_eq!(serde_json::from_str::<FromAstral>(text).unwrap(), hello);
+    }
+}

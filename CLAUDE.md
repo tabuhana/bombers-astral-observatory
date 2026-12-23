@@ -1,0 +1,59 @@
+# CLAUDE.md: Astral and Communion
+
+Two programs that let Bombers people meet. **Astral** (`astral`) is the server, on
+the VPS. **Communion** (`cup`) runs on each person's computer and is the only thing
+that talks to Astral. Termina (`../termina`) never touches the network; later,
+Communion passes what is shared between the two. Bombers Notebook, later, wraps all
+of it. The user's calls and the order of the work:
+`../docs/features/astral-and-communion.md`. What today's server taught us, to check
+each piece against: `../docs/features/astral-lessons.md`.
+
+## The folder
+
+```
+scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
+crates/shared/src/        what the two say to each other, written once
+crates/astral/src/        a library, and `astral` over it
+  settings.rs             read from the environment, everything wrong said at once
+  app.rs                  the routes, and what every request is held to
+  limit.rs                how often one place can call
+  person.rs               the one place that says who is asking
+  sign_in.rs              the browser's way through Discord, and handing `cup` its key
+  discord.rs              asking Discord who someone is
+  one_use.rs              codes that work once
+  connect.rs, online.rs   the open lines, and who is here
+  store.rs, schema.sql    the one file everything is kept in
+crates/astral/tests/      fake/ is a whole Astral with a pretend Discord
+crates/cup/src/           a library, and `cup` over it
+  on.rs, off.rs           the commands
+  sign_in.rs, browser.rs  signing in, and the browser coming back
+  stay.rs                 the part that stays on. Only it connects
+  line.rs                 the open line to Astral
+  local.rs                how the commands talk to the part that stays on
+  keys.rs                 the computer's own password store
+  home.rs                 its folder, Astral's address, and one `cup` at a time
+crates/cup/tests/         the real `cup` with a real Astral
+```
+
+## How it works
+
+- Anyone can sign up. There is no list and no invite.
+- `cup on` starts `cup stay` behind it, which holds one WebSocket open until `cup off`
+  or shutdown. No other command connects: when `cup` is off they say so.
+- Signing in: `cup` gives Astral its port and the fingerprint of a secret; the browser
+  goes through Discord and comes back to `cup` with a one-use code; `cup` trades the
+  code and the secret for its key. The key is never in an address or a browser.
+- A key belongs to one computer and never changes, so a lost reply can't sign anyone
+  out. Astral keeps only its fingerprint, and forgets it after 30 days unused.
+- Being connected is being online. It is only in memory, and never logged.
+- Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
+- A new `FromAstral` message has to be one an older `cup` can ignore.
+
+## Rules
+
+- `CUP_HOME` and `CUP_ASTRAL` point a try of `cup` somewhere else. Set both.
+- Tests bring their own Astral up on this computer for a moment. Never leave one
+  running here: Astral runs on the VPS only.
+- Astral listens on 127.0.0.1 and trusts what Caddy says about who is calling.
+- No comments except a short why. Small files, plain names, nothing nobody asked for.
+- Must build on Windows and Linux.
