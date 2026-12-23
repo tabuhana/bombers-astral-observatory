@@ -1,0 +1,72 @@
+#!/bin/bash
+# Puts the Astral beside it on this VPS, the first time and every time after. If the
+# new one doesn't answer, the last one comes back.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+program=/usr/local/bin/astral
+data=/var/lib/private/astral
+
+answers() {
+	for _ in {1..20}; do
+		if curl -fsS -m 2 http://127.0.0.1:4000/health >/dev/null 2>&1; then return 0; fi
+		sleep 1
+	done
+	return 1
+}
+
+if [ ! -s /etc/astral/discord.env ]; then
+	echo "/etc/astral/discord.env is missing, so nobody could sign in. Nothing was changed."
+	exit 1
+fi
+if cmp -s astral "$program" && cmp -s astral.service /etc/systemd/system/astral.service && answers; then
+	echo "Astral is already the newest: $(cat version)"
+	exit 0
+fi
+
+command -v sqlite3 >/dev/null || apt-get install -y -q sqlite3
+install -d -m 700 /var/backups/astral
+install -m 755 backup.sh /usr/local/bin/astral-backup
+install -m 755 astral-update.sh /usr/local/bin/astral-update
+install -m 644 astral.service astral-backup.service astral-backup.timer /etc/systemd/system/
+systemctl daemon-reload
+
+copy=
+if [ -e "$data/astral.db" ]; then copy=$(astral-backup); fi
+if [ -e "$program" ]; then cp -p "$program" "$program.last"; fi
+install -m 755 astral "$program.new"
+mv "$program.new" "$program"
+systemctl enable -q astral
+systemctl enable -q --now astral-backup.timer
+systemctl restart astral
+
+# Long enough for one that starts and then falls over.
+sleep 3
+if answers; then
+	echo "Astral is on: $(cat version)"
+	exit 0
+fi
+
+echo "The new Astral doesn't answer. What it said:"
+journalctl -u astral -n 20 --no-pager -o cat
+systemctl stop astral
+if [ ! -e "$program.last" ]; then
+	echo "There was no Astral before this one, so it's off."
+	exit 1
+fi
+# The new one may have changed the file in a way the last one can't read.
+if [ -n "$copy" ]; then
+	failed="$data/failed-$(date -u +%Y-%m-%d-%H%M%S)"
+	mkdir "$failed"
+	mv "$data"/astral.db* "$failed/"
+	install -m 600 "$copy" "$data/astral.db"
+	chown --reference="$data" "$data/astral.db"
+fi
+mv "$program.last" "$program"
+systemctl start astral
+if answers; then
+	echo "The last Astral is back and answering."
+else
+	echo "The last Astral doesn't answer either."
+fi
+exit 1

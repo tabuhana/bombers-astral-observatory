@@ -1,0 +1,31 @@
+[Unit]
+Description=Astral, the server where Bombers people meet
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# A user that only exists while Astral runs: nobody makes it or signs in as it.
+DynamicUser=true
+User=astral
+ExecStart=/usr/local/bin/astral
+Environment=ASTRAL_PORT=4000
+Environment=ASTRAL_DATA=/var/lib/astral
+Environment=ASTRAL_ADDRESS=https://astral.hanascript.com
+# DISCORD_ID and DISCORD_SECRET. Only root can read it.
+EnvironmentFile=/etc/astral/discord.env
+StateDirectory=astral
+StateDirectoryMode=0700
+Restart=always
+RestartSec=5
+
+# It sees its own data and nothing else that's anyone's.
+ProtectHome=true
+PrivateDevices=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

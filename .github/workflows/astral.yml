@@ -1,0 +1,49 @@
+# Checks every push, and makes what `astral-update` gets.
+name: Astral
+on:
+  push:
+    branches: [main]
+concurrency: astral
+permissions:
+  contents: read
+env:
+  RUST: "1.95.0"
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install $RUST --profile minimal -c clippy -c rustfmt && rustup default $RUST
+      - run: ./scripts/check.sh
+
+  build:
+    # Older than the VPS, so what is built here runs there.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install $RUST --profile minimal && rustup default $RUST
+      - run: cargo build --release --locked -p astral
+      - run: |
+          cp target/release/astral vps/
+          git log -1 --format='%cs %h %s' > vps/version
+          tar cz -C vps -f astral.tar.gz .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: astral
+          path: astral.tar.gz
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: astral
+      - run: |
+          gh release view astral || gh release create astral --title Astral --notes 'The newest Astral, for the VPS.'
+          gh release upload astral astral.tar.gz --clobber

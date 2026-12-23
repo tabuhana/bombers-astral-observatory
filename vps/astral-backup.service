@@ -1,0 +1,6 @@
+[Unit]
+Description=A copy of everything Astral keeps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/astral-backup

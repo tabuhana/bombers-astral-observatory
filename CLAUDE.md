@@ -12,6 +12,8 @@ each piece against: `../docs/features/astral-lessons.md`.
 
 ```
 scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
+vps/                      how Astral runs there: the service, the nightly copy, `astral-update`
+.github/workflows/        checks every push, and builds what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
 crates/astral/src/        a library, and `astral` over it
   settings.rs             read from the environment, everything wrong said at once
@@ -54,6 +56,9 @@ crates/cup/tests/         the real `cup` with a real Astral
 - Being connected is being online. It is only in memory, and never logged.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
 - Its address is `https://astral.hanascript.com`, apart from today's server.
+- On the VPS everything is done as root: `astral-update`, and `journalctl -u astral` for
+  what it says. No user to make, no setup, no screens. The plan and how it got there:
+  `../docs/features/astral-vps.md`.
 - A new `FromAstral` message has to be one an older `cup` can ignore.
 
 ## Rules
