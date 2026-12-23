@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 program=/usr/local/bin/astral
+service=/etc/systemd/system/astral.service
 data=/var/lib/private/astral
 
 answers() {
@@ -19,9 +20,14 @@ if [ ! -s /etc/astral/discord.env ]; then
 	echo "/etc/astral/discord.env is missing, so nobody could sign in. Nothing was changed."
 	exit 1
 fi
-if cmp -s astral "$program" && cmp -s astral.service /etc/systemd/system/astral.service && answers; then
+if cmp -s astral "$program" && cmp -s astral.service "$service" && answers; then
 	echo "Astral is already the newest: $(cat version)"
 	exit 0
+fi
+
+if [ -e "$program" ]; then
+	cp -p "$program" "$program.last"
+	cp -p "$service" "$service.last"
 fi
 
 command -v sqlite3 >/dev/null || apt-get install -y -q sqlite3
@@ -33,7 +39,6 @@ systemctl daemon-reload
 
 copy=
 if [ -e "$data/astral.db" ]; then copy=$(astral-backup); fi
-if [ -e "$program" ]; then cp -p "$program" "$program.last"; fi
 install -m 755 astral "$program.new"
 mv "$program.new" "$program"
 systemctl enable -q astral
@@ -63,6 +68,8 @@ if [ -n "$copy" ]; then
 	chown --reference="$data" "$data/astral.db"
 fi
 mv "$program.last" "$program"
+mv "$service.last" "$service"
+systemctl daemon-reload
 systemctl start astral
 if answers; then
 	echo "The last Astral is back and answering."
