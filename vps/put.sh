@@ -20,6 +20,14 @@ if [ ! -s /etc/astral/discord.env ]; then
 	echo "/etc/astral/discord.env is missing, so nobody could sign in. Nothing was changed."
 	exit 1
 fi
+command -v sqlite3 >/dev/null || apt-get install -y -q sqlite3
+install -d -m 700 /var/backups/astral
+install -m 755 backup.sh /usr/local/bin/astral-backup
+install -m 755 astral-update.sh /usr/local/bin/astral-update
+install -m 644 astral-backup.service astral-backup.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable -q --now astral-backup.timer
+
 if cmp -s astral "$program" && cmp -s astral.service "$service" && answers; then
 	echo "Astral is already the newest: $(cat version)"
 	exit 0
@@ -30,11 +38,7 @@ if [ -e "$program" ]; then
 	cp -p "$service" "$service.last"
 fi
 
-command -v sqlite3 >/dev/null || apt-get install -y -q sqlite3
-install -d -m 700 /var/backups/astral
-install -m 755 backup.sh /usr/local/bin/astral-backup
-install -m 755 astral-update.sh /usr/local/bin/astral-update
-install -m 644 astral.service astral-backup.service astral-backup.timer /etc/systemd/system/
+install -m 644 astral.service "$service"
 systemctl daemon-reload
 
 copy=
@@ -42,7 +46,6 @@ if [ -e "$data/astral.db" ]; then copy=$(astral-backup); fi
 install -m 755 astral "$program.new"
 mv "$program.new" "$program"
 systemctl enable -q astral
-systemctl enable -q --now astral-backup.timer
 systemctl restart astral
 
 # Long enough for one that starts and then falls over.
