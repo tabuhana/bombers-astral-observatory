@@ -6,7 +6,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
-use shared::{CLAIM, CONNECT, FRIENDS, SIGN_IN, Start};
+use shared::{CLAIM, CONNECT, FRIENDS, SIGN_IN, STATUS, Start};
 use tower_http::timeout::TimeoutLayer;
 
 use crate::connect::connect;
@@ -91,6 +91,7 @@ pub fn routes(astral: impl Into<Arc<Astral>>) -> Router {
         .route(CLAIM, post(sign_in::claim))
         .route(CONNECT, get(connect))
         .route(FRIENDS, get(friends::list).post(friends::change))
+        .route(STATUS, post(friends::status))
         // An open line has already answered by the time this could cut it.
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

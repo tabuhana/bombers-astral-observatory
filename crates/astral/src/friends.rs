@@ -3,8 +3,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use shared::{Change, Changed, Friends, Other, friend_code};
+use shared::{Change, Changed, Friends, Other, Status, friend_code};
 
 use crate::app::Astral;
 use crate::problem::Problem;
@@ -14,12 +15,26 @@ pub async fn list(
     State(astral): State<Arc<Astral>>,
     session: Session,
 ) -> Result<Json<Friends>, Problem> {
-    let mut friends = astral.store.friends(session.person.id).await?;
-    let everyone = std::mem::take(&mut friends.offline);
-    (friends.online, friends.offline) = everyone
-        .into_iter()
-        .partition(|friend| astral.online.has(&friend.id));
+    let (mut friends, everyone) = astral.store.friends(session.person.id).await?;
+    for (mut friend, status) in everyone {
+        // Hidden and not here have to look the same.
+        if status != Status::Offline && astral.online.has(&friend.id) {
+            friend.status = Some(status);
+            friends.online.push(friend);
+        } else {
+            friends.offline.push(friend);
+        }
+    }
     Ok(Json(friends))
+}
+
+pub async fn status(
+    State(astral): State<Arc<Astral>>,
+    session: Session,
+    Json(status): Json<Status>,
+) -> Result<StatusCode, Problem> {
+    astral.store.show(session.person.id, status).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn change(
@@ -31,37 +46,45 @@ pub async fn change(
 }
 
 impl Store {
-    /// Every friend is under `offline`: who is connected isn't kept here.
-    async fn friends(&self, me: String) -> Result<Friends> {
+    async fn show(&self, me: String, status: Status) -> Result<()> {
+        self.with(move |db| {
+            let show = "UPDATE people SET status = ?2 WHERE id = ?1";
+            db.execute(show, [&me, status.word()])?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// The friends come apart from the rest: who is connected isn't kept here.
+    async fn friends(&self, me: String) -> Result<(Friends, Vec<(Other, Status)>)> {
         self.with(move |db| {
             let db = db.transaction()?;
-            Ok(Friends {
-                code: db.query_row("SELECT code FROM people WHERE id = ?1", [&me], |row| {
-                    row.get(0)
-                })?,
+            let mine = "SELECT code, status FROM people WHERE id = ?1";
+            let (code, status) = db.query_row(mine, [&me], |row| {
+                Ok((row.get(0)?, row.get::<_, String>(1)?))
+            })?;
+            let everyone = others(
+                &db,
+                &me,
+                "SELECT friend AS id, since FROM friends WHERE person = ?1",
+            )?;
+            let only = |who| -> Result<Vec<Other>> {
+                let others = others(&db, &me, who)?;
+                Ok(others.into_iter().map(|(other, _)| other).collect())
+            };
+            let friends = Friends {
+                code,
+                status: known(&status)?,
                 online: Vec::new(),
-                offline: others(
-                    &db,
-                    &me,
-                    "SELECT friend AS id, since FROM friends WHERE person = ?1",
-                )?,
-                asking: others(
-                    &db,
-                    &me,
+                offline: Vec::new(),
+                asking: only(
                     "SELECT asker AS id, since FROM requests WHERE asked = ?1
                      AND asker NOT IN (SELECT blocked FROM blocks WHERE person = ?1)",
                 )?,
-                asked: others(
-                    &db,
-                    &me,
-                    "SELECT asked AS id, since FROM requests WHERE asker = ?1",
-                )?,
-                blocked: others(
-                    &db,
-                    &me,
-                    "SELECT blocked AS id, since FROM blocks WHERE person = ?1",
-                )?,
-            })
+                asked: only("SELECT asked AS id, since FROM requests WHERE asker = ?1")?,
+                blocked: only("SELECT blocked AS id, since FROM blocks WHERE person = ?1")?,
+            };
+            Ok((friends, everyone))
         })
         .await
     }
@@ -182,20 +205,31 @@ fn blocks(db: &Connection, person: &str, blocked: &str) -> Result<bool> {
     Ok(db.prepare_cached(block)?.exists([person, blocked])?)
 }
 
-fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<Other>> {
+fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<(Other, Status)>> {
     let mut rows = db.prepare_cached(&format!(
-        "SELECT people.id, people.name, who.since FROM ({who}) AS who
+        "SELECT people.id, people.name, who.since, people.status FROM ({who}) AS who
          JOIN people ON people.id = who.id
          ORDER BY people.name COLLATE NOCASE, who.since, people.id"
     ))?;
     let others = rows.query_map([me], |row| {
-        Ok(Other {
+        let other = Other {
             id: row.get(0)?,
             name: row.get(1)?,
             since: row.get(2)?,
-        })
+            status: None,
+        };
+        Ok((other, row.get::<_, String>(3)?))
     })?;
-    Ok(others.collect::<rusqlite::Result<_>>()?)
+    others
+        .map(|row| {
+            let (other, status) = row?;
+            Ok((other, known(&status)?))
+        })
+        .collect()
+}
+
+fn known(status: &str) -> Result<Status> {
+    status.parse().map_err(anyhow::Error::msg)
 }
 
 fn done(something: bool) -> Changed {

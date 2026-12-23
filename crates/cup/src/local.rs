@@ -9,7 +9,7 @@ use interprocess::local_socket::tokio::{Listener, Stream, prelude::*};
 use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use shared::{Change, Changed, Friends};
+use shared::{Change, Changed, Friends, Status};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::time::timeout;
 
@@ -28,6 +28,7 @@ pub enum Ask {
     Off,
     Friends,
     Change(Change),
+    Status(Status),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -37,6 +38,7 @@ pub enum Answer {
     Off,
     Friends(Friends),
     Changed(Changed),
+    Status(Status),
     Trouble(String),
 }
 

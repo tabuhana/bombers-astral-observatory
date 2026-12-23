@@ -11,8 +11,8 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Response, StatusCode, redirect};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{
-    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, SIGN_IN, Start,
-    fingerprint,
+    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, SIGN_IN, STATUS,
+    Start, fingerprint,
 };
 
 const PORT: u16 = 50_000;
@@ -261,7 +261,15 @@ async fn a_sign_in_no_cup_would_ask_for_is_refused() {
 /// Anyone can call, so every door counts, and before anyone is signed in.
 #[tokio::test]
 async fn a_stranger_calling_too_often_is_stopped_at_every_door() {
-    for door in ["/health", SIGN_IN, "/sign-in/back", CLAIM, CONNECT, FRIENDS] {
+    for door in [
+        "/health",
+        SIGN_IN,
+        "/sign-in/back",
+        CLAIM,
+        CONNECT,
+        FRIENDS,
+        STATUS,
+    ] {
         let fake = Fake::start_with(|astral| astral.with_limit(Limit::new(2))).await;
         let door = fake.url(door);
         let call = async || browser().get(&door).send().await.unwrap().status();

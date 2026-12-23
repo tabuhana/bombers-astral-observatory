@@ -6,7 +6,7 @@ use astral::Limit;
 use fake::Fake;
 use reqwest::{Client, Response, StatusCode};
 use reqwest_websocket::{Upgrade, WebSocket};
-use shared::{CONNECT, Change, Changed, Device, FRIENDS, Friends, Kind, Other};
+use shared::{CONNECT, Change, Changed, Device, FRIENDS, Friends, Kind, Other, STATUS, Status};
 
 struct Someone<'a> {
     fake: &'a Fake,
@@ -37,6 +37,12 @@ impl<'a> Someone<'a> {
     async fn tries(&self, change: Change) -> Response {
         let asked = Client::new().post(self.fake.url(FRIENDS)).json(&change);
         asked.bearer_auth(&self.key).send().await.unwrap()
+    }
+
+    async fn shows(&self, status: Status) {
+        let asked = Client::new().post(self.fake.url(STATUS)).json(&status);
+        let answer = asked.bearer_auth(&self.key).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NO_CONTENT);
     }
 
     async fn is_on(&self) -> WebSocket {
@@ -318,6 +324,66 @@ async fn guessing_codes_is_slowed_even_for_someone_signed_in() {
     let file = rusqlite::Connection::open(fake.file()).unwrap();
     let asking: i64 = file.query_row(asking, [], |row| row.get(0)).unwrap();
     assert_eq!(asking, 0);
+}
+
+#[tokio::test]
+async fn friends_see_the_status_only_while_someone_is_here() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    anju.shows(Status::Away).await;
+    assert_eq!(kafei.sees().await.offline[0].status, None);
+
+    let _hers = anju.is_on().await;
+    for status in [Status::Away, Status::Dnd, Status::Online] {
+        anju.shows(status).await;
+        assert_eq!(anju.sees().await.status, status);
+        let his = kafei.sees().await;
+        assert_eq!(his.online[0].status, Some(status));
+        assert_eq!(his.status, Status::Online, "his own");
+    }
+}
+
+#[tokio::test]
+async fn hidden_looks_the_same_as_not_being_here() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let _his = kafei.is_on().await;
+    let gone = kafei.sees().await;
+
+    anju.shows(Status::Offline).await;
+    let _hers = anju.is_on().await;
+    assert_eq!(kafei.sees().await, gone);
+    let hers = anju.sees().await;
+    assert_eq!(hers.status, Status::Offline);
+    assert_eq!(names(&hers.online), ["Kafei"], "she still sees him");
+}
+
+#[tokio::test]
+async fn someone_who_only_asked_never_sees_a_status() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let sakon = Someone::new(&fake, "Sakon").await;
+    let _hers = anju.is_on().await;
+    anju.shows(Status::Dnd).await;
+    sakon.adds(&anju).await;
+
+    let seen = sakon.sees().await;
+    assert_eq!(seen.asked[0].status, None);
+    assert!(seen.online.is_empty() && seen.offline.is_empty());
+}
+
+#[tokio::test]
+async fn a_status_is_one_of_four_and_needs_a_key() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let door = fake.url(STATUS);
+    let odd = Client::new().post(&door).json("asleep");
+    let answer = odd.bearer_auth(&anju.key).send().await.unwrap();
+    assert!(answer.status().is_client_error());
+    let answer = Client::new().post(&door).json(&Status::Away);
+    let answer = answer.send().await.unwrap();
+    assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(anju.sees().await.status, Status::Online);
 }
 
 #[tokio::test]

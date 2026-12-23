@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use reqwest::{Client, RequestBuilder};
+use reqwest::{Client, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
-use shared::FRIENDS;
+use shared::{FRIENDS, STATUS};
 use url::Url;
 
 use crate::local::{Answer, Ask};
@@ -15,6 +15,7 @@ const WAIT: Duration = Duration::from_secs(10);
 pub struct Astral {
     http: Client,
     friends: Url,
+    status: Url,
     key: String,
 }
 
@@ -23,6 +24,7 @@ impl Astral {
         Ok(Self {
             http: Client::builder().timeout(WAIT).build()?,
             friends: address.join(FRIENDS)?,
+            status: address.join(STATUS)?,
             key: key.to_string(),
         })
     }
@@ -35,13 +37,22 @@ impl Astral {
             Ask::Change(change) => {
                 Answer::Changed(self.send(self.http.post(friends).json(&change)).await?)
             }
+            Ask::Status(status) => {
+                self.ask(self.http.post(self.status.clone()).json(&status))
+                    .await?;
+                Answer::Status(status)
+            }
         })
     }
 
-    async fn send<T: DeserializeOwned>(&self, asked: RequestBuilder) -> Result<T> {
+    async fn ask(&self, asked: RequestBuilder) -> Result<Response> {
         let answer = asked.bearer_auth(&self.key).send().await;
         let answer = answer.context("Astral can't be reached")?;
-        let answer = answer.error_for_status().context("Astral said no")?;
+        answer.error_for_status().context("Astral said no")
+    }
+
+    async fn send<T: DeserializeOwned>(&self, asked: RequestBuilder) -> Result<T> {
+        let answer = self.ask(asked).await?;
         answer.json().await.context("Astral said something odd")
     }
 }

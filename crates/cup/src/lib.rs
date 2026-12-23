@@ -13,6 +13,7 @@ mod name;
 mod off;
 mod on;
 mod sign_in;
+mod status;
 mod stay;
 
 use std::path::PathBuf;

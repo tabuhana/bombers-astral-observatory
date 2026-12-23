@@ -3,8 +3,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand};
 use cup::{Act, Cup, Home, SystemKeys, page, stay};
+use shared::Status;
 
 #[derive(Parser)]
 #[command(version, about = "Connects this computer to your friends on Bombers")]
@@ -21,6 +23,12 @@ enum Command {
     Off,
     /// Your friends, who is online, and who is asking
     Friends,
+    /// What your friends see. Alone, it says what that is now
+    Status {
+        #[arg(value_parser = PossibleValuesParser::new(Status::ALL.map(Status::word))
+            .try_map(|word| word.parse::<Status>()))]
+        status: Option<Status>,
+    },
     /// Your friend code, to give to someone
     Code,
     /// Ask someone to be your friend, with their code
@@ -74,6 +82,7 @@ async fn run(command: Command) -> Result<()> {
         Command::On => cup.on().await?,
         Command::Off => cup.off().await?,
         Command::Friends => page(&cup.friends().await?),
+        Command::Status { status } => cup.status(status).await?,
         Command::Code => cup.friends().await?.code,
         Command::Add { code } => cup.add(&code.join(" ")).await?,
         Command::Accept(who) => cup.act(Act::Accept, &who.name.join(" ")).await?,

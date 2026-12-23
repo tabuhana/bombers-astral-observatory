@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cup::{Act, Answer, Ask, Cup, Home, Keys, ask, page};
 use fake::Fake;
+use shared::Status;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio::time::{sleep, timeout};
@@ -178,6 +179,32 @@ async fn friends_from_the_first_code_to_the_end() {
     assert!(told.contains("cup unblock Anju"), "{told}");
     act(&kafei, Act::Unblock, "Anju").await;
     assert!(sees(&kafei).await.starts_with("Nobody yet."));
+}
+
+#[tokio::test]
+async fn a_status_stays_as_it_was_set() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    let kafei = on_as(&fake, "8", "Kafei", &[""]).await;
+    let code = anju.cup.friends().await.unwrap().code;
+    kafei.cup.add(&code).await.unwrap();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+    let sees = async |who: &Computer| page(&who.cup.friends().await.unwrap());
+    let shows = async |status| anju.cup.status(status).await.unwrap();
+
+    assert_eq!(shows(None).await, "Your friends see you as online.");
+    let said = shows(Some(Status::Dnd)).await;
+    assert_eq!(said, "Your friends see you as do not disturb.");
+    assert_eq!(sees(&kafei).await, "Online\n  Anju (do not disturb)");
+
+    let hidden = "You look offline to your friends. You're still connected.";
+    assert_eq!(shows(Some(Status::Offline)).await, hidden);
+    assert_eq!(sees(&kafei).await, "Offline\n  Anju");
+    anju.off().await;
+    anju.on().await;
+    assert_eq!(shows(None).await, hidden);
+    assert_eq!(sees(&anju).await, format!("Online\n  Kafei\n\n{hidden}"));
+    assert_eq!(sees(&kafei).await, "Offline\n  Anju");
 }
 
 #[tokio::test]

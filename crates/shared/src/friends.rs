@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::Status;
+
 /// Where friends are listed and changed.
 pub const FRIENDS: &str = "/friends";
 
@@ -8,6 +10,9 @@ pub const FRIENDS: &str = "/friends";
 pub struct Friends {
     /// Their own friend code.
     pub code: String,
+    /// What they let friends see.
+    #[serde(default)]
+    pub status: Status,
     pub online: Vec<Other>,
     pub offline: Vec<Other>,
     /// Want to be their friend.
@@ -23,6 +28,9 @@ pub struct Other {
     pub name: String,
     /// When they came into this list, in seconds since 1970.
     pub since: i64,
+    /// Only for a friend who is online.
+    #[serde(default)]
+    pub status: Option<Status>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

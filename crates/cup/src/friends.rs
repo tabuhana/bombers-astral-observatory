@@ -2,10 +2,11 @@ use std::fmt::Write;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, bail};
-use shared::{Change, Changed, Friends, Other};
+use shared::{Change, Changed, Friends, Other, Status};
 
 use crate::Cup;
 use crate::local::{Answer, Ask, ask};
+use crate::status::{said, seen};
 
 /// What can be done with someone, by their name.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -84,7 +85,7 @@ impl Cup {
     }
 
     /// By way of the `cup` that is on, because only that one connects.
-    async fn through(&self, what: Ask) -> Result<Answer> {
+    pub(crate) async fn through(&self, what: Ask) -> Result<Answer> {
         match ask(&self.home, &what).await? {
             Some(Answer::Trouble(why)) => bail!("{why}"),
             Some(answer) => Ok(answer),
@@ -156,7 +157,10 @@ pub fn page(friends: &Friends) -> String {
     for (title, others) in lists.into_iter().filter(|(_, others)| !others.is_empty()) {
         page += &format!("{title}\n");
         for other in others {
-            page += &format!("  {}\n", other.name);
+            page += &match other.status {
+                None | Some(Status::Online) => format!("  {}\n", other.name),
+                Some(status) => format!("  {} ({})\n", other.name, said(status)),
+            };
         }
     }
     if !friends.asking.is_empty() {
@@ -167,6 +171,10 @@ pub fn page(friends: &Friends) -> String {
             "Nobody yet. Give a friend your code, or type cup add and theirs.\nYour code is {}\n",
             friends.code
         );
+    }
+    // Set once and forgotten, it would look like nobody ever saw them.
+    if friends.status != Status::Online {
+        page += &format!("\n{}\n", seen(friends.status));
     }
     page.trim_end().to_string()
 }

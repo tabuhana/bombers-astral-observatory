@@ -4,6 +4,7 @@ mod device;
 mod friends;
 mod name;
 mod secret;
+mod status;
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +13,7 @@ pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use name::good_name;
 use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
+pub use status::{STATUS, Status};
 
 /// Where a browser goes to sign in, with `Start` in the address.
 pub const SIGN_IN: &str = "/sign-in";
