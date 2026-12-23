@@ -9,19 +9,25 @@ use interprocess::local_socket::tokio::{Listener, Stream, prelude::*};
 use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use shared::{Change, Changed, Friends};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::time::timeout;
 
 use crate::Home;
+use crate::astral::Astral;
 
-const LONGEST: u64 = 4 * 1024;
+const LONGEST: u64 = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(5);
+// Some answers come from Astral, which is given 10 seconds.
+const WAIT_FOR_ASTRAL: Duration = Duration::from_secs(15);
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Ask {
     Who,
     Off,
+    Friends,
+    Change(Change),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +35,9 @@ pub enum Ask {
 pub enum Answer {
     On { name: String, connected: bool },
     Off,
+    Friends(Friends),
+    Changed(Changed),
+    Trouble(String),
 }
 
 /// None when `cup` is off.
@@ -38,7 +47,7 @@ pub async fn ask(home: &Home, ask: &Ask) -> Result<Option<Answer>> {
         Err(error) if nobody(&error) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    timeout(WAIT, async {
+    timeout(WAIT_FOR_ASTRAL, async {
         say(&talk, ask).await?;
         hear(&talk).await
     })
@@ -59,7 +68,7 @@ pub fn open(home: &Home) -> Result<Listener> {
 }
 
 /// Answers until someone asks for off, and returns whoever is waiting to hear it.
-pub async fn answer(door: Listener, now: &Mutex<Answer>) -> Result<Stream> {
+pub async fn answer(door: Listener, now: &Mutex<Answer>, astral: &Astral) -> Result<Stream> {
     loop {
         let talk = door.accept().await?;
         match timeout(WAIT, hear(&talk)).await {
@@ -68,6 +77,15 @@ pub async fn answer(door: Listener, now: &Mutex<Answer>) -> Result<Stream> {
                 let now = now.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 // Whoever asked may have left already.
                 let _ = say(&talk, &now).await;
+            }
+            // Astral can take a while, and nobody else should wait for that.
+            Ok(Ok(Some(ask))) => {
+                let astral = astral.clone();
+                tokio::spawn(async move {
+                    let answer = astral.answer(ask).await;
+                    let answer = answer.unwrap_or_else(|why| Answer::Trouble(why.to_string()));
+                    let _ = say(&talk, &answer).await;
+                });
             }
             _ => {}
         }

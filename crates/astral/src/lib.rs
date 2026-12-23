@@ -3,6 +3,7 @@
 mod app;
 mod connect;
 mod discord;
+mod friends;
 mod limit;
 mod one_use;
 mod online;

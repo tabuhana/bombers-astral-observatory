@@ -1,9 +1,8 @@
-# Checks every push, and makes what `astral-update` gets.
+# Checks every push. What is on main is also what `astral-update` gets.
 name: Astral
 on:
   push:
-    branches: [main]
-concurrency: astral
+concurrency: astral-${{ github.ref }}
 permissions:
   contents: read
 env:
@@ -17,6 +16,7 @@ jobs:
       - run: ./scripts/check.sh
 
   build:
+    if: github.ref == 'refs/heads/main'
     # Older than the VPS, so what is built here runs there.
     runs-on: ubuntu-24.04
     steps:

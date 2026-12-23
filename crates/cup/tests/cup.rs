@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use cup::{Answer, Ask, Cup, Home, Keys, ask};
+use cup::{Act, Answer, Ask, Cup, Home, Keys, ask, page};
 use fake::Fake;
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
@@ -128,6 +128,84 @@ async fn someone_new_is_asked_their_name_until_it_is_one() {
     computer.off().await;
     computer.keys.save("old").unwrap();
     assert_eq!(computer.on().await, "You're on, Innkeeper.", "asked again");
+}
+
+/// Someone else at their own computer, on already.
+async fn on_as(fake: &Fake, id: &str, name: &str, typed: &[&str]) -> Computer {
+    *fake.discord.who.lock().unwrap() = Some((id.to_string(), name.to_string()));
+    let computer = Computer::typing(&fake.url(""), typed);
+    assert_eq!(computer.on().await, format!("You're on, {name}."));
+    computer
+}
+
+#[tokio::test]
+async fn friends_from_the_first_code_to_the_end() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    let kafei = on_as(&fake, "8", "Kafei", &[""]).await;
+    let sees = async |who: &Computer| page(&who.cup.friends().await.unwrap());
+    let act = async |who: &Computer, act, name| who.cup.act(act, name).await.unwrap();
+    let code = anju.cup.friends().await.unwrap().code;
+    assert!(sees(&anju).await.contains(&format!("Your code is {code}")));
+
+    let said = kafei.cup.add(&code).await.unwrap();
+    assert_eq!(said, "You asked Anju to be your friend.");
+    assert_eq!(sees(&kafei).await, "You asked\n  Anju");
+    let asking = sees(&anju).await;
+    assert!(
+        asking.starts_with("Want to be your friend\n  Kafei\n"),
+        "{asking}"
+    );
+
+    let said = act(&anju, Act::Accept, "kafei").await;
+    assert_eq!(said, "You and Kafei are friends.");
+    assert_eq!(sees(&kafei).await, "Online\n  Anju");
+    anju.off().await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(sees(&kafei).await, "Offline\n  Anju");
+
+    let told = kafei.cup.act(Act::Accept, "Sakon").await.unwrap_err();
+    assert_eq!(told.to_string(), "Nobody called Sakon is asking.");
+    act(&kafei, Act::Block, "Anju").await;
+    assert_eq!(sees(&kafei).await, "Blocked\n  Anju");
+    let told = kafei.cup.add(&code).await.unwrap_err().to_string();
+    assert!(told.contains("cup unblock Anju"), "{told}");
+    act(&kafei, Act::Unblock, "Anju").await;
+    assert!(sees(&kafei).await.starts_with("Nobody yet."));
+}
+
+#[tokio::test]
+async fn two_with_the_same_name_are_told_apart() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &["", "3", "2"]).await;
+    let code = anju.cup.friends().await.unwrap().code;
+    for id in ["8", "9"] {
+        let kafei = on_as(&fake, id, "Kafei", &[""]).await;
+        kafei.cup.add(&code).await.unwrap();
+    }
+
+    let told = anju.cup.act(Act::Accept, "Kafei").await.unwrap_err();
+    assert!(told.to_string().contains("Nothing changed"), "{told}");
+    let second = anju.cup.friends().await.unwrap().asking[1].id.clone();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+    let friends = anju.cup.friends().await.unwrap();
+    assert_eq!(friends.asking.len(), 1);
+    assert_eq!(friends.offline[0].id, second);
+}
+
+#[tokio::test]
+async fn friends_never_turn_cup_on() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    let told = computer.cup.friends().await.unwrap_err().to_string();
+    assert_eq!(told, "cup is off. Type cup on first.");
+    assert_eq!(computer.is().await, None);
+
+    computer.on().await;
+    let _stopped = fake.stop();
+    computer.until_connected(false).await;
+    let told = computer.cup.friends().await.unwrap_err().to_string();
+    assert_eq!(told, "Astral can't be reached");
 }
 
 #[tokio::test]

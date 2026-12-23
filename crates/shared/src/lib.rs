@@ -1,12 +1,14 @@
 //! Everything `cup` and Astral send each other, written once so they can't disagree.
 
 mod device;
+mod friends;
 mod name;
 mod secret;
 
 use serde::{Deserialize, Serialize};
 
 pub use device::{Device, Kind};
+pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use name::good_name;
 use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};

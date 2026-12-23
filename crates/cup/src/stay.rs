@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::time::sleep;
 
+use crate::astral::Astral;
 use crate::line::Line;
 use crate::local::{self, Answer};
 use crate::{Cup, Home, home, inherit};
@@ -83,6 +84,7 @@ pub async fn stay(home: &Home) -> Result<()> {
             return report(&Began::Failed { why });
         }
     };
+    let astral = Astral::new(&home.astral, key)?;
     let name = line.name.clone();
     report(&Began::On { name: name.clone() })?;
 
@@ -91,7 +93,7 @@ pub async fn stay(home: &Home) -> Result<()> {
         connected: true,
     });
     let off = tokio::select! {
-        off = local::answer(door, &now) => Some(off?),
+        off = local::answer(door, &now, &astral) => Some(off?),
         () = keep(home, key, line, &now) => None,
     };
     // Off is only said once `cup on` would work again.
