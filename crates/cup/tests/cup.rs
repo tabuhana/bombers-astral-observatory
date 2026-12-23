@@ -15,7 +15,8 @@ use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio::time::{sleep, timeout};
 
-const ON: &str = "You're on, Anju.";
+const NEW: &str = "Welcome to Bombers, Anju!";
+const BACK: &str = "Welcome back, Anju!";
 
 // The computer's own password store is left alone.
 #[derive(Default)]
@@ -108,14 +109,15 @@ impl Drop for Computer {
 async fn on_and_off() {
     let fake = Fake::start().await;
     let computer = Computer::new(&fake.url(""));
-    assert_eq!(computer.off().await, "You're already off.");
+    assert_eq!(computer.off().await, "You're already disconnected.");
 
-    assert_eq!(computer.on().await, ON);
-    assert_eq!(computer.on().await, "You're already on, Anju.");
-    assert_eq!(computer.off().await, "You're off.");
+    assert_eq!(computer.on().await, NEW);
+    assert_eq!(computer.on().await, "You're already connected, Anju.");
+    let bye = "You're disconnected. Goodbye, Anju!";
+    assert_eq!(computer.off().await, bye);
     assert_eq!(computer.is().await, None);
 
-    assert_eq!(computer.on().await, ON);
+    assert_eq!(computer.on().await, BACK);
     assert_eq!(computer.shown.load(Ordering::SeqCst), 1, "signed in twice");
 }
 
@@ -124,17 +126,21 @@ async fn someone_new_is_asked_their_name_until_it_is_one() {
     let fake = Fake::start().await;
     let computer = Computer::typing(&fake.url(""), &["A", "Innkeeper"]);
 
-    assert_eq!(computer.on().await, "You're on, Innkeeper.");
+    assert_eq!(computer.on().await, "Welcome to Bombers, Innkeeper!");
     computer.off().await;
     computer.keys.save("old").unwrap();
-    assert_eq!(computer.on().await, "You're on, Innkeeper.", "asked again");
+    assert_eq!(
+        computer.on().await,
+        "Welcome back, Innkeeper!",
+        "asked again"
+    );
 }
 
 /// Someone else at their own computer, on already.
 async fn on_as(fake: &Fake, id: &str, name: &str, typed: &[&str]) -> Computer {
     *fake.discord.who.lock().unwrap() = Some((id.to_string(), name.to_string()));
     let computer = Computer::typing(&fake.url(""), typed);
-    assert_eq!(computer.on().await, format!("You're on, {name}."));
+    assert_eq!(computer.on().await, format!("Welcome to Bombers, {name}!"));
     computer
 }
 
@@ -225,7 +231,7 @@ async fn a_sign_in_that_no_longer_works_is_replaced() {
     let computer = Computer::new(&fake.url(""));
     computer.keys.save("old").unwrap();
 
-    assert_eq!(computer.on().await, ON);
+    assert_eq!(computer.on().await, NEW);
     assert_eq!(computer.shown.load(Ordering::SeqCst), 1);
     assert_ne!(computer.keys.load().unwrap().unwrap(), "old");
 }
@@ -293,5 +299,5 @@ async fn turns_on() {
         show: Box::new(|_| panic!("asked to sign in")),
         ask: Arc::new(|_| panic!("asked something")),
     };
-    assert_eq!(cup.on().await.unwrap(), ON);
+    assert_eq!(cup.on().await.unwrap(), BACK);
 }

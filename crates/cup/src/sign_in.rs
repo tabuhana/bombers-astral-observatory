@@ -13,8 +13,9 @@ const PATIENCE: Duration = Duration::from_secs(10 * 60);
 const WAIT: Duration = Duration::from_secs(30);
 
 impl Cup {
-    /// Through Discord, in the browser. The first time also makes the account. Gives the key.
-    pub(crate) async fn sign_in(&self) -> Result<String> {
+    /// Through Discord, in the browser. The first time also makes the account. Gives the key, and
+    /// whether they are new here.
+    pub(crate) async fn sign_in(&self) -> Result<(String, bool)> {
         let door = TcpListener::bind("127.0.0.1:0").await?;
         let secret = new_secret()?;
         let start = Start {
@@ -38,12 +39,14 @@ impl Cup {
             device: device::this_one(),
             name: None,
         };
+        let mut new = false;
         loop {
             match self.claim(&claim).await? {
-                Claimed::SignedIn { key } => return Ok(key),
+                Claimed::SignedIn { key } => return Ok((key, new)),
                 Claimed::New { code, suggested } => {
                     claim.name = Some(self.pick_name(suggested).await?);
                     claim.code = code;
+                    new = true;
                 }
             }
         }

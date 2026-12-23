@@ -12,29 +12,32 @@ impl Cup {
     pub async fn on(&self) -> Result<String> {
         if let Some(Answer::On { name, connected }) = ask(&self.home, &Ask::Who).await? {
             return Ok(match connected {
-                true => format!("You're already on, {name}."),
-                false => format!(
-                    "You're already on, {name}, but Astral can't be reached right now. Still trying."
-                ),
+                true => format!("You're already connected, {name}."),
+                false => format!("Astral can't be reached right now, {name}. Still trying."),
             });
         }
         if let Some(key) = self.keys(|keys| keys.load()).await?
-            && let Some(said) = self.begin(&key).await?
+            && let Some(said) = self.begin(&key, "Welcome back").await?
         {
             return Ok(said);
         }
-        let key = self.sign_in().await?;
+        let (key, new) = self.sign_in().await?;
         let save = key.clone();
         self.keys(move |keys| keys.save(&save)).await?;
-        let began = self.begin(&key).await?;
+        let welcome = if new {
+            "Welcome to Bombers"
+        } else {
+            "Welcome back"
+        };
+        let began = self.begin(&key, welcome).await?;
         began.ok_or_else(|| anyhow!("Astral didn't accept the sign-in it just gave"))
     }
 
     /// None when Astral doesn't accept the key.
-    async fn begin(&self, key: &str) -> Result<Option<String>> {
+    async fn begin(&self, key: &str, welcome: &str) -> Result<Option<String>> {
         match start(self, key).await? {
-            Began::On { name } => Ok(Some(format!("You're on, {name}."))),
-            Began::Already => Ok(Some("You're already on.".to_string())),
+            Began::On { name } => Ok(Some(format!("{welcome}, {name}!"))),
+            Began::Already => Ok(Some("You're already connected.".to_string())),
             Began::Refused => Ok(None),
             Began::Failed { why } => bail!("{why}"),
         }
