@@ -7,7 +7,9 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use shared::{Device, fingerprint, new_secret};
 use ulid::Ulid;
 
-const FORMAT: i64 = 1;
+/// How the file got to be what it is. A new step goes at the end, and an old one never
+/// changes: files that took it are out there.
+const STEPS: [&str; 2] = [include_str!("schema/1.sql"), include_str!("schema/2.sql")];
 // Signing in lasts until it goes unused for this long.
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const WAIT: Duration = Duration::from_secs(5);
@@ -68,7 +70,10 @@ impl Store {
         self.with(move |db| {
             let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             turn.execute(
-                "INSERT INTO people (id, discord, name, joined) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO people (id, discord, name, joined, code) VALUES (?1, ?2, ?3, ?4,
+                     printf('%04d-%04d-%04d-%04d',
+                         abs(random() % 10000), abs(random() % 10000),
+                         abs(random() % 10000), abs(random() % 10000)))
                  ON CONFLICT (discord) DO NOTHING",
                 params![Ulid::generate().to_string(), discord, name, now()?],
             )?;
@@ -137,7 +142,7 @@ impl Store {
     }
 
     // The disk can be slow, so it never holds up the other connections.
-    async fn with<T: Send + 'static>(
+    pub(crate) async fn with<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
@@ -151,14 +156,14 @@ impl Store {
 
 fn prepare(db: &mut Connection) -> Result<()> {
     let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    match turn.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))? {
-        0 => {
-            turn.execute_batch(include_str!("schema.sql"))?;
-            turn.pragma_update(None, "user_version", FORMAT)?;
-        }
-        FORMAT => {}
-        newer => bail!("astral.db has format {newer}, from a newer Astral; update this one"),
+    let format: i64 = turn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let Some(missing) = STEPS.get(usize::try_from(format)?..) else {
+        bail!("astral.db has format {format}, from a newer Astral; update this one");
+    };
+    for step in missing {
+        turn.execute_batch(step)?;
     }
+    turn.pragma_update(None, "user_version", STEPS.len() as i64)?;
     Ok(turn.commit()?)
 }
 
@@ -169,7 +174,7 @@ fn person(row: &rusqlite::Row) -> rusqlite::Result<Person> {
     })
 }
 
-fn now() -> Result<i64> {
+pub(crate) fn now() -> Result<i64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64)
 }
 
@@ -270,6 +275,32 @@ mod tests {
 
         assert!(store.still_uses(&session).await.unwrap());
         assert!(store.whose(&key).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_file_from_before_friends_keeps_everyone_and_gives_them_a_code() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = Connection::open(folder.path().join("astral.db")).unwrap();
+        old.execute_batch(STEPS[0]).unwrap();
+        old.execute_batch(
+            "PRAGMA user_version = 1;
+             INSERT INTO people VALUES ('a', '7', 'Anju', 1), ('b', '8', 'Kafei', 2);",
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(store.find("7".to_string()).await.unwrap().unwrap().id, "a");
+        let codes = |db: &mut Connection| {
+            let mut rows = db.prepare("SELECT DISTINCT code FROM people")?;
+            let codes = rows.query_map([], |row| row.get(0))?;
+            Ok(codes.collect::<rusqlite::Result<Vec<String>>>()?)
+        };
+        let codes = store.with(codes).await.unwrap();
+        assert_eq!(codes.len(), 2);
+        for code in codes {
+            assert_eq!(shared::friend_code(&code), Some(code));
+        }
     }
 
     #[tokio::test]

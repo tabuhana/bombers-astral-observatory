@@ -14,7 +14,7 @@ each piece against: `../docs/features/astral-lessons.md`.
 scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
 vps/                      how Astral runs there: the service, the nightly copy and sending it away,
                           `astral-update`, `astral-away`, `astral-restore`
-.github/workflows/        checks every push, and builds what `astral-update` gets
+.github/workflows/        checks every push; what is on main is what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
 crates/astral/src/        a library, and `astral` over it
   settings.rs             read from the environment, everything wrong said at once
@@ -25,15 +25,18 @@ crates/astral/src/        a library, and `astral` over it
   discord.rs              asking Discord who someone is
   one_use.rs              codes that work once
   connect.rs, online.rs   the open lines, and who is here
-  store.rs, schema.sql    the one file everything is kept in
+  friends.rs              asking, friends and blocks
+  store.rs, schema/       the one file everything is kept in, and each step to its format
 crates/astral/tests/      fake/ is a whole Astral with a pretend Discord
 crates/cup/src/           a library, and `cup` over it
   on.rs, off.rs           the commands
   sign_in.rs, browser.rs  signing in, and the browser coming back
+  friends.rs              the friends commands
   name.rs                 asking someone new what they want to be called
   device.rs               what this computer is called, and what kind it is
   stay.rs                 the part that stays on. Only it connects
   line.rs                 the open line to Astral
+  astral.rs               what the part that stays on asks Astral for
   local.rs                how the commands talk to the part that stays on
   keys.rs                 the computer's own password store
   home.rs                 its folder, Astral's address, and one `cup` at a time
@@ -55,6 +58,10 @@ crates/cup/tests/         the real `cup` with a real Astral
   no account. Two people can have the same name: friends are added by code.
 - Every sign-in keeps the device's name and kind, for the list of devices that comes later.
 - Being connected is being online. It is only in memory, and never logged.
+- A friend code is the only way to find someone. Asking someone who blocked you looks
+  like asking anyone, and being blocked looks like being removed.
+- The friends commands ask the `cup` that is on, and that one asks Astral.
+- The data's format changes by adding a file to `schema/`, never by editing one.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
 - Its address is `https://astral.hanascript.com`, apart from today's server.
 - On the VPS everything is done as root: `astral-update`, and `journalctl -u astral` for

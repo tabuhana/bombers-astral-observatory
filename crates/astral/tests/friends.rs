@@ -1,0 +1,345 @@
+//! Asking, being friends and blocking, as the people doing it see it.
+
+mod fake;
+
+use astral::Limit;
+use fake::Fake;
+use reqwest::{Client, Response, StatusCode};
+use reqwest_websocket::{Upgrade, WebSocket};
+use shared::{CONNECT, Change, Changed, Device, FRIENDS, Friends, Kind, Other};
+
+struct Someone<'a> {
+    fake: &'a Fake,
+    id: String,
+    key: String,
+}
+
+impl<'a> Someone<'a> {
+    async fn new(fake: &'a Fake, name: &str) -> Self {
+        let discord = format!("{name}'s Discord");
+        let person = fake.store.join(discord, name.to_string()).await.unwrap();
+        let device = Device::new("Inn", Kind::Pc);
+        let key = fake.store.sign_in(person.id.clone(), device).await.unwrap();
+        let id = person.id;
+        Self { fake, id, key }
+    }
+
+    async fn sees(&self) -> Friends {
+        let asked = Client::new().get(self.fake.url(FRIENDS));
+        let answer = asked.bearer_auth(&self.key).send().await.unwrap();
+        answer.json().await.unwrap()
+    }
+
+    async fn does(&self, change: Change) -> Changed {
+        self.tries(change).await.json().await.unwrap()
+    }
+
+    async fn tries(&self, change: Change) -> Response {
+        let asked = Client::new().post(self.fake.url(FRIENDS)).json(&change);
+        asked.bearer_auth(&self.key).send().await.unwrap()
+    }
+
+    async fn is_on(&self) -> WebSocket {
+        let line = Client::new().get(self.fake.url(CONNECT));
+        let answer = line.bearer_auth(&self.key).upgrade().send().await.unwrap();
+        answer.into_websocket().await.unwrap()
+    }
+
+    async fn adds(&self, other: &Someone<'_>) -> Changed {
+        let code = other.sees().await.code;
+        self.does(Change::Add { code }).await
+    }
+
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+}
+
+fn names(others: &[Other]) -> Vec<&str> {
+    others.iter().map(|other| other.name.as_str()).collect()
+}
+
+fn asked(name: &str) -> Changed {
+    let name = name.to_string();
+    Changed::Asked { name }
+}
+
+fn friends(name: &str) -> Changed {
+    let name = name.to_string();
+    Changed::Friends { name }
+}
+
+async fn two_friends(fake: &Fake) -> (Someone<'_>, Someone<'_>) {
+    let anju = Someone::new(fake, "Anju").await;
+    let kafei = Someone::new(fake, "Kafei").await;
+    assert_eq!(anju.adds(&kafei).await, asked("Kafei"));
+    assert_eq!(kafei.adds(&anju).await, friends("Anju"));
+    (anju, kafei)
+}
+
+#[tokio::test]
+async fn asking_and_saying_yes_makes_friends_who_see_each_other_online() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let kafei = Someone::new(&fake, "Kafei").await;
+
+    assert_eq!(anju.adds(&kafei).await, asked("Kafei"));
+    assert_eq!(anju.adds(&kafei).await, asked("Kafei"), "asking twice");
+    assert_eq!(names(&anju.sees().await.asked), ["Kafei"]);
+    assert_eq!(names(&kafei.sees().await.asking), ["Anju"]);
+
+    let yes = Change::Accept { id: kafei.id() };
+    assert_eq!(anju.does(yes).await, Changed::Gone, "said yes for them");
+    let yes = Change::Accept { id: anju.id() };
+    assert_eq!(kafei.does(yes).await, Changed::Done);
+    let (hers, his) = (anju.sees().await, kafei.sees().await);
+    assert_eq!(names(&hers.offline), ["Kafei"]);
+    assert_eq!(names(&his.offline), ["Anju"]);
+    assert!(hers.asked.is_empty() && his.asking.is_empty());
+
+    let _line = anju.is_on().await;
+    let his = kafei.sees().await;
+    assert_eq!(names(&his.online), ["Anju"]);
+    assert!(his.offline.is_empty());
+}
+
+#[tokio::test]
+async fn two_people_asking_each_other_are_friends() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+
+    let (hers, his) = (anju.sees().await, kafei.sees().await);
+    assert_eq!(names(&hers.offline), ["Kafei"]);
+    assert_eq!(names(&his.offline), ["Anju"]);
+    assert!(hers.asked.is_empty() && hers.asking.is_empty());
+    let already = Changed::Already {
+        name: "Kafei".to_string(),
+    };
+    assert_eq!(anju.adds(&kafei).await, already);
+}
+
+#[tokio::test]
+async fn asking_each_other_at_the_same_moment_makes_one_friendship() {
+    let fake = Fake::start().await;
+    for pair in 0..8 {
+        let anju = Someone::new(&fake, &format!("Anju {pair}")).await;
+        let kafei = Someone::new(&fake, &format!("Kafei {pair}")).await;
+        let hers = Change::Add {
+            code: anju.sees().await.code,
+        };
+        let his = Change::Add {
+            code: kafei.sees().await.code,
+        };
+        let went = tokio::join!(anju.does(his), kafei.does(hers));
+        let settled = |went: &Changed| matches!(went, Changed::Friends { .. });
+        assert!(settled(&went.0) != settled(&went.1), "{went:?}");
+
+        for one in [&anju, &kafei] {
+            let seen = one.sees().await;
+            assert_eq!(seen.offline.len(), 1);
+            assert!(seen.asked.is_empty() && seen.asking.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_yes_and_taking_it_back_at_the_same_moment_agree_on_both_sides() {
+    let fake = Fake::start().await;
+    for pair in 0..8 {
+        let anju = Someone::new(&fake, &format!("Anju {pair}")).await;
+        let kafei = Someone::new(&fake, &format!("Kafei {pair}")).await;
+        anju.adds(&kafei).await;
+        // Taking it back after the yes ends the friendship, so either way it's over.
+        let back = anju.does(Change::Remove { id: kafei.id() });
+        let yes = kafei.does(Change::Accept { id: anju.id() });
+        assert_eq!(tokio::join!(back, yes).0, Changed::Done);
+        for one in [&anju, &kafei] {
+            let seen = one.sees().await;
+            assert!(seen.offline.is_empty() && seen.asked.is_empty() && seen.asking.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn nobody_else_sees_or_settles_what_is_between_two_people() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let sakon = Someone::new(&fake, "Sakon").await;
+    let romani = Someone::new(&fake, "Romani").await;
+    romani.adds(&anju).await;
+
+    for id in [anju.id(), kafei.id(), romani.id(), "made up".to_string()] {
+        for change in [
+            Change::Accept { id: id.clone() },
+            Change::Decline { id: id.clone() },
+            Change::Remove { id: id.clone() },
+            Change::Block { id: id.clone() },
+            Change::Unblock { id: id.clone() },
+        ] {
+            assert_eq!(
+                sakon.does(change.clone()).await,
+                Changed::Gone,
+                "{change:?}"
+            );
+        }
+    }
+    let seen = sakon.sees().await;
+    assert!(seen.offline.is_empty() && seen.asking.is_empty() && seen.blocked.is_empty());
+    assert_eq!(names(&anju.sees().await.offline), ["Kafei"]);
+    assert_eq!(names(&anju.sees().await.asking), ["Romani"]);
+}
+
+#[tokio::test]
+async fn no_and_taking_it_back_clear_both_sides() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let kafei = Someone::new(&fake, "Kafei").await;
+
+    anju.adds(&kafei).await;
+    let no = Change::Decline { id: anju.id() };
+    assert_eq!(kafei.does(no).await, Changed::Done);
+    assert!(anju.sees().await.asked.is_empty());
+
+    anju.adds(&kafei).await;
+    let back = Change::Remove { id: kafei.id() };
+    assert_eq!(anju.does(back).await, Changed::Done);
+    assert!(kafei.sees().await.asking.is_empty());
+    let late = Change::Accept { id: anju.id() };
+    assert_eq!(kafei.does(late).await, Changed::Gone);
+    assert!(anju.sees().await.offline.is_empty());
+}
+
+#[tokio::test]
+async fn removing_a_friend_is_for_both() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+
+    let over = Change::Remove { id: kafei.id() };
+    assert_eq!(anju.does(over.clone()).await, Changed::Done);
+    assert_eq!(anju.does(over).await, Changed::Gone);
+    assert!(anju.sees().await.offline.is_empty());
+    assert!(kafei.sees().await.offline.is_empty());
+}
+
+#[tokio::test]
+async fn someone_removed_or_blocked_stops_seeing_you_online_at_once() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let _hers = anju.is_on().await;
+    let _his = kafei.is_on().await;
+
+    for over in [
+        Change::Remove { id: kafei.id() },
+        Change::Block { id: kafei.id() },
+    ] {
+        assert_eq!(names(&kafei.sees().await.online), ["Anju"]);
+        assert_eq!(anju.does(over).await, Changed::Done);
+        for one in [&anju, &kafei] {
+            let seen = one.sees().await;
+            assert!(seen.online.is_empty() && seen.offline.is_empty());
+        }
+        // Does nothing after the block, which is the last one.
+        anju.adds(&kafei).await;
+        kafei.adds(&anju).await;
+    }
+}
+
+#[tokio::test]
+async fn a_block_gives_nothing_away() {
+    let fake = Fake::start().await;
+    let (anju, sakon) = two_friends(&fake).await;
+    let block = Change::Block { id: sakon.id() };
+    assert_eq!(anju.does(block.clone()).await, Changed::Done);
+    assert_eq!(anju.does(block).await, Changed::Done, "blocking twice");
+    assert_eq!(names(&anju.sees().await.blocked), ["Kafei"]);
+
+    // The same as being removed, and asking again goes the way it always does.
+    let seen = sakon.sees().await;
+    assert!(seen.offline.is_empty() && seen.blocked.is_empty());
+    assert_eq!(sakon.adds(&anju).await, asked("Anju"));
+    assert_eq!(names(&sakon.sees().await.asked), ["Anju"]);
+
+    assert!(anju.sees().await.asking.is_empty());
+    let yes = Change::Accept { id: sakon.id() };
+    assert_eq!(anju.does(yes).await, Changed::Gone);
+    let blocked = Changed::Blocked {
+        name: "Kafei".to_string(),
+    };
+    assert_eq!(anju.adds(&sakon).await, blocked);
+
+    let unblock = Change::Unblock { id: sakon.id() };
+    assert_eq!(anju.does(unblock).await, Changed::Done);
+    assert_eq!(names(&anju.sees().await.asking), ["Kafei"]);
+}
+
+#[tokio::test]
+async fn someone_asking_can_be_blocked_without_knowing() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let sakon = Someone::new(&fake, "Sakon").await;
+    sakon.adds(&anju).await;
+
+    let block = Change::Block { id: sakon.id() };
+    assert_eq!(anju.does(block).await, Changed::Done);
+    assert!(anju.sees().await.asking.is_empty());
+    assert_eq!(names(&sakon.sees().await.asked), ["Anju"]);
+}
+
+#[tokio::test]
+async fn someone_you_asked_can_be_blocked_before_they_answer() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let sakon = Someone::new(&fake, "Sakon").await;
+    anju.adds(&sakon).await;
+
+    let block = Change::Block { id: sakon.id() };
+    assert_eq!(anju.does(block).await, Changed::Done);
+    assert!(sakon.sees().await.asking.is_empty());
+    let late = Change::Accept { id: anju.id() };
+    assert_eq!(sakon.does(late).await, Changed::Gone);
+    assert_eq!(names(&anju.sees().await.blocked), ["Sakon"]);
+}
+
+#[tokio::test]
+async fn guessing_codes_is_slowed_even_for_someone_signed_in() {
+    let fake = Fake::start_with(|astral| astral.with_limit(Limit::new(5))).await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let sakon = Someone::new(&fake, "Sakon").await;
+    let code = anju.sees().await.code;
+
+    for guess in 0..4 {
+        let code = format!("0000-0000-0000-000{guess}");
+        assert_eq!(sakon.does(Change::Add { code }).await, Changed::NoSuchCode);
+    }
+    // Even the right one gets nowhere now.
+    let slowed = sakon.tries(Change::Add { code }).await;
+    assert_eq!(slowed.status(), StatusCode::TOO_MANY_REQUESTS);
+    let asking = "SELECT count(*) FROM requests";
+    let file = rusqlite::Connection::open(fake.file()).unwrap();
+    let asking: i64 = file.query_row(asking, [], |row| row.get(0)).unwrap();
+    assert_eq!(asking, 0);
+}
+
+#[tokio::test]
+async fn codes_that_lead_nowhere() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+
+    assert_eq!(anju.adds(&anju).await, Changed::YourOwn);
+    for code in ["", "Kafei", "0000-0000-0000-00000"] {
+        let code = code.to_string();
+        assert_eq!(anju.does(Change::Add { code }).await, Changed::NoSuchCode);
+    }
+}
+
+#[tokio::test]
+async fn friends_are_only_for_someone_signed_in() {
+    let fake = Fake::start().await;
+    let door = fake.url(FRIENDS);
+    let look = Client::new().get(&door).send().await.unwrap();
+    assert_eq!(look.status(), StatusCode::UNAUTHORIZED);
+    let id = "someone".to_string();
+    let change = Client::new().post(&door).json(&Change::Block { id });
+    let answer = change.bearer_auth("guess").send().await.unwrap();
+    assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+}

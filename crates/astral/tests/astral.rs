@@ -11,7 +11,8 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Response, StatusCode, redirect};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{
-    Back, CLAIM, CONNECT, Claim, Claimed, Device, FromAstral, Kind, SIGN_IN, Start, fingerprint,
+    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, SIGN_IN, Start,
+    fingerprint,
 };
 
 const PORT: u16 = 50_000;
@@ -153,7 +154,7 @@ async fn someone_new_picks_their_own_name_and_keeps_it() {
 async fn a_name_that_would_be_refused_is_never_suggested() {
     let fake = Fake::start().await;
     for name in ["A", "✨✨✨", &"x".repeat(33)] {
-        *fake.discord.called.lock().unwrap() = Some(name.to_string());
+        *fake.discord.who.lock().unwrap() = Some(("7".to_string(), name.to_string()));
         assert_eq!(asked_for_a_name(&fake).await.1, None, "{name}");
     }
 }
@@ -260,7 +261,7 @@ async fn a_sign_in_no_cup_would_ask_for_is_refused() {
 /// Anyone can call, so every door counts, and before anyone is signed in.
 #[tokio::test]
 async fn a_stranger_calling_too_often_is_stopped_at_every_door() {
-    for door in ["/health", SIGN_IN, "/sign-in/back", CLAIM, CONNECT] {
+    for door in ["/health", SIGN_IN, "/sign-in/back", CLAIM, CONNECT, FRIENDS] {
         let fake = Fake::start_with(|astral| astral.with_limit(Limit::new(2))).await;
         let door = fake.url(door);
         let call = async || browser().get(&door).send().await.unwrap().status();
