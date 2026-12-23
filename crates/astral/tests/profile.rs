@@ -260,13 +260,14 @@ async fn places_are_found_by_any_of_their_names() {
     assert_eq!(early.status(), StatusCode::SERVICE_UNAVAILABLE);
     fake.places.refresh().await.unwrap();
 
-    let tokyo = "Tokyo, Tokyo, Japan";
+    let tokyo = "Tokyo, Japan";
     for name in [
         "Tokyo",
         "tokyo",
         " TOKYO  japan ",
         "東京",
         "Tokio, Japan",
+        "Tokyo, Tokyo",
         "Tokyo, JP",
     ] {
         assert_eq!(anju.called(name).await, [tokyo], "{name}");
@@ -338,7 +339,7 @@ async fn living_somewhere_sets_the_time_zone_and_starts_hidden() {
         let mut things = things.iter().map(|filled| &filled.said);
         things.find(|said| said.what == what).unwrap()
     };
-    assert_eq!(said("location").text, "Tokyo, Tokyo, Japan");
+    assert_eq!(said("location").text, "Tokyo, Japan");
     assert_eq!(said("location").place.as_ref().unwrap().latitude, 35.6895);
     assert_eq!(said("timezone").text, "Asia/Tokyo");
     assert!(kafei.sees(&anju).await.is_empty());

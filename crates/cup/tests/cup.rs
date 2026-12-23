@@ -273,10 +273,7 @@ async fn a_location_is_a_real_place() {
     fake.places.refresh().await.unwrap();
 
     let said = lives("東京").await.unwrap();
-    assert!(
-        said.starts_with("Location: Tokyo, Tokyo, Japan\n"),
-        "{said}"
-    );
+    assert!(said.starts_with("Location: Tokyo, Japan\n"), "{said}");
     assert!(said.contains("Time zone: Asia/Tokyo ("), "{said}");
     assert!(said.ends_with("Whoever runs Astral can see your town too."));
 

@@ -5,6 +5,8 @@ CREATE TABLE towns (
     name TEXT NOT NULL,
     region TEXT NOT NULL,
     region_code TEXT NOT NULL,
+    -- Tokyo is in Tokyo, which nobody needs to hear twice.
+    region_same INTEGER NOT NULL,
     country TEXT NOT NULL,
     country_code TEXT NOT NULL,
     timezone TEXT NOT NULL,

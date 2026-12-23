@@ -22,7 +22,8 @@ pub const REGIONS: &str = "JP.40\tTokyo\tTokyo\t1\n\
     US.TX\tTexas\tTexas\t3\n\
     US.NY\tNew York\tNew York\t4\n\
     US.WA\tWashington\tWashington\t5\n\
-    GB.ENG\tEngland\tEngland\t6\n";
+    GB.ENG\tEngland\tEngland\t6\n\
+    CH.ZH\tZurich\tZurich\t7\n";
 
 pub const COUNTRIES: &str = "# ISO\tISO3\tISO-Numeric\tfips\tCountry\n\
     JP\tJPN\t392\tJA\tJapan\tTokyo\n\

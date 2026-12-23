@@ -299,9 +299,13 @@ fn here(row: &Row) -> Result<Found> {
 }
 
 fn place(row: &Row) -> rusqlite::Result<Place> {
+    let region = match row.get("region_same")? {
+        true => String::new(),
+        false => row.get("region")?,
+    };
     Ok(Place {
         name: row.get("name")?,
-        region: row.get("region")?,
+        region,
         country: row.get("country")?,
         timezone: row.get("timezone")?,
         latitude: row.get("latitude")?,

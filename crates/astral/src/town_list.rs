@@ -65,13 +65,14 @@ pub fn build(file: &Path, files: &Files, largest: u64) -> Result<i64> {
             whole += 1;
         }
         turn.prepare_cached(
-            "INSERT INTO towns VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO towns VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         )?
         .execute(params![
             number,
             name,
             whole_region.unwrap_or(&""),
             region,
+            whole_region.is_some_and(|region| [name, plain].contains(region)),
             whole_country.unwrap_or(&country),
             country,
             timezone,
