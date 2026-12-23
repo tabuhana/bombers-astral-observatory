@@ -9,10 +9,11 @@ use ulid::Ulid;
 
 /// How the file got to be what it is. A new step goes at the end, and an old one never
 /// changes: files that took it are out there.
-const STEPS: [&str; 3] = [
+const STEPS: [&str; 4] = [
     include_str!("schema/1.sql"),
     include_str!("schema/2.sql"),
     include_str!("schema/3.sql"),
+    include_str!("schema/4.sql"),
 ];
 // Signing in lasts until it goes unused for this long.
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -305,6 +306,48 @@ mod tests {
         for code in codes {
             assert_eq!(shared::friend_code(&code), Some(code));
         }
+    }
+
+    #[tokio::test]
+    async fn a_file_from_before_profiles_keeps_everything() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = Connection::open(folder.path().join("astral.db")).unwrap();
+        for step in &STEPS[..3] {
+            old.execute_batch(step).unwrap();
+        }
+        old.execute_batch(
+            "PRAGMA user_version = 3;
+             INSERT INTO people (id, discord, name, joined, code, status) VALUES
+                 ('a', '7', 'Anju', 1, '1111-1111-1111-1111', 'away'),
+                 ('b', '8', 'Kafei', 2, '2222-2222-2222-2222', 'online'),
+                 ('c', '9', 'Sakon', 3, '3333-3333-3333-3333', 'dnd');
+             INSERT INTO friends VALUES ('a', 'b', 4), ('b', 'a', 4);
+             INSERT INTO requests VALUES ('c', 'b', 5);
+             INSERT INTO blocks VALUES ('a', 'c', 6);
+             INSERT INTO sessions (key, person, device, kind, made, used)
+                 VALUES ('k', 'a', 'Inn', 'pc', 7, 8);",
+        )
+        .unwrap();
+        let everything = |db: &Connection| {
+            let mut all = Vec::new();
+            for table in ["people", "friends", "requests", "blocks", "sessions"] {
+                let mut rows = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+                let wide = rows.column_count();
+                let mut rows = rows.query([]).unwrap();
+                while let Some(row) = rows.next().unwrap() {
+                    let row = (0..wide).map(|column| row.get_unwrap(column));
+                    all.push(row.collect::<Vec<rusqlite::types::Value>>());
+                }
+            }
+            all
+        };
+        let before = everything(&old);
+        assert_eq!(before.len(), 8);
+        drop(old);
+
+        let store = Store::open(folder.path()).unwrap();
+        let after = store.with(move |db| Ok(everything(db))).await.unwrap();
+        assert_eq!(after, before);
     }
 
     #[tokio::test]

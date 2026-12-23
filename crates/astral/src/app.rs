@@ -6,7 +6,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post};
-use shared::{CLAIM, CONNECT, FRIENDS, SIGN_IN, STATUS, Start};
+use shared::{CLAIM, CONNECT, FRIENDS, PLACES, PROFILE, SIGN_IN, STATUS, Start};
 use tower_http::timeout::TimeoutLayer;
 
 use crate::connect::connect;
@@ -15,7 +15,9 @@ use crate::friends;
 use crate::limit::{Limit, limit};
 use crate::one_use::OneUse;
 use crate::online::Online;
+use crate::places::{Places, look};
 use crate::problem::Problem;
+use crate::profile;
 use crate::sign_in::{self, Waiting};
 use crate::store::Store;
 
@@ -34,6 +36,7 @@ pub struct Astral {
     pub(crate) leaving: OneUse<Start>,
     pub(crate) waiting: OneUse<Waiting>,
     pub(crate) limit: Limit,
+    pub(crate) places: Places,
     pub(crate) pace: Pace,
 }
 
@@ -57,8 +60,9 @@ impl Default for Pace {
 }
 
 impl Astral {
-    pub fn new(store: Store, discord: Discord) -> Self {
+    pub fn new(store: Store, places: Places, discord: Discord) -> Self {
         Self {
+            places,
             store,
             discord,
             online: Online::default(),
@@ -92,6 +96,9 @@ pub fn routes(astral: impl Into<Arc<Astral>>) -> Router {
         .route(CONNECT, get(connect))
         .route(FRIENDS, get(friends::list).post(friends::change))
         .route(STATUS, post(friends::status))
+        .route(PLACES, post(look))
+        .route(PROFILE, get(profile::mine).post(profile::edit))
+        .route(&format!("{PROFILE}/{{friend}}"), get(profile::theirs))
         // An open line has already answered by the time this could cut it.
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

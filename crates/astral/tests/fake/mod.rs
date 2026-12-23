@@ -1,13 +1,15 @@
 //! A whole Astral with a pretend Discord, on this computer, for one test.
 #![allow(dead_code, reason = "each program of tests uses its own part")]
 
+pub mod towns;
+
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use astral::{Astral, Discord, Sites, Store, routes};
+use astral::{Astral, Discord, Places, Sites, Source, Store, routes};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Redirect;
@@ -23,6 +25,7 @@ type Fields = HashMap<String, String>;
 pub struct Fake {
     pub astral: Arc<Astral>,
     pub store: Store,
+    pub places: Places,
     pub address: SocketAddr,
     pub discord: Arc<FakeDiscord>,
     folder: Option<TempDir>,
@@ -35,6 +38,10 @@ pub struct Fake {
 pub struct FakeDiscord {
     pub says_no: AtomicBool,
     pub given_back: AtomicUsize,
+    /// How often the list of towns was fetched.
+    pub fetched: AtomicUsize,
+    /// What to give instead of the list.
+    pub towns: Mutex<Option<Vec<u8>>>,
     /// Their id and name.
     pub who: Mutex<Option<(String, String)>>,
 }
@@ -64,13 +71,19 @@ impl Fake {
         let (door, discords) = doors.await.unwrap();
         let address = door.local_addr().unwrap();
         let site = format!("http://{}", discords.local_addr().unwrap());
+        let source = Source {
+            site: format!("{site}/dump"),
+            fewest: 5,
+            largest: 1_000_000,
+        };
+        let places = Places::new(folder.path().to_path_buf(), source);
         let sites = Sites {
             page: format!("{site}/authorize"),
             api: site,
         };
         let back = format!("http://{address}/sign-in/back");
         let asking = Discord::new("astral".into(), "secret".into(), back, sites).unwrap();
-        let astral = Arc::new(change(Astral::new(store.clone(), asking)));
+        let astral = Arc::new(change(Astral::new(store.clone(), places.clone(), asking)));
 
         let pages = pages(discord.clone());
         runtime.spawn(async move { axum::serve(discords, pages).await });
@@ -79,6 +92,7 @@ impl Fake {
         Self {
             astral,
             store,
+            places,
             address,
             discord,
             folder: Some(folder),
@@ -127,7 +141,16 @@ fn pages(discord: Arc<FakeDiscord>) -> Router {
         .route("/oauth2/token", post(token))
         .route("/oauth2/token/revoke", post(give_back))
         .route("/users/@me", get(me))
+        .route("/dump/cities1000.zip", get(list_of_towns))
+        .route("/dump/admin1CodesASCII.txt", get(towns::REGIONS))
+        .route("/dump/countryInfo.txt", get(towns::COUNTRIES))
         .with_state(discord)
+}
+
+async fn list_of_towns(State(discord): State<Arc<FakeDiscord>>) -> Vec<u8> {
+    discord.fetched.fetch_add(1, Ordering::SeqCst);
+    let broken = discord.towns.lock().unwrap().clone();
+    broken.unwrap_or_else(|| towns::zipped(&towns::TOWNS))
 }
 
 async fn authorize(

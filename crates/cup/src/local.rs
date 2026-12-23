@@ -9,7 +9,7 @@ use interprocess::local_socket::tokio::{Listener, Stream, prelude::*};
 use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use shared::{Change, Changed, Friends, Status};
+use shared::{Change, Changed, Edit, Edited, Found, Friends, Look, Mine, Status, Theirs};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::time::timeout;
 
@@ -29,16 +29,30 @@ pub enum Ask {
     Friends,
     Change(Change),
     Status(Status),
+    Mine,
+    /// A friend, by id.
+    View(String),
+    Edit(Edit),
+    Look(Look),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Answer {
-    On { name: String, connected: bool },
+    On {
+        name: String,
+        connected: bool,
+    },
     Off,
     Friends(Friends),
     Changed(Changed),
     Status(Status),
+    Mine(Mine),
+    /// None when they aren't friends.
+    Theirs(Option<Theirs>),
+    Edited(Edited),
+    /// None while Astral has no list of places.
+    Found(Option<Vec<Found>>),
     Trouble(String),
 }
 

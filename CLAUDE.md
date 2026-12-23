@@ -26,6 +26,8 @@ crates/astral/src/        a library, and `astral` over it
   one_use.rs              codes that work once
   connect.rs, online.rs   the open lines, and who is here
   friends.rs              asking, friends, blocks and status
+  profile.rs              what people say about themselves, groups, and who sees what
+  places.rs, town_list.rs the towns of the world, fetched from GeoNames once a month
   store.rs, schema/       the one file everything is kept in, and each step to its format
 crates/astral/tests/      fake/ is a whole Astral with a pretend Discord
 crates/cup/src/           a library, and `cup` over it
@@ -33,6 +35,8 @@ crates/cup/src/           a library, and `cup` over it
   sign_in.rs, browser.rs  signing in, and the browser coming back
   friends.rs              the friends commands
   status.rs               what friends see
+  profile.rs, groups.rs   your profile, a friend's, and who sees what
+  places.rs, here.rs      picking a real place, or asking this computer, blurred
   name.rs                 asking someone new what they want to be called
   device.rs               what this computer is called, and what kind it is
   stay.rs                 the part that stays on. Only it connects
@@ -62,6 +66,10 @@ crates/cup/tests/         the real `cup` with a real Astral
 - A friend code is the only way to find someone. Asking someone who blocked you looks
   like asking anyone, and being blocked looks like being removed.
 - Someone who picked offline has to look exactly like someone who isn't here.
+- Profile rows start hidden, except `about`. A profile that can't be seen answers like
+  one that isn't there. Nobody is ever told of a group.
+- Astral does the work and holds the data; `cup` stays small and does nothing offline.
+- `places.db` isn't in the copies: it can always be fetched again.
 - The friends commands ask the `cup` that is on, and that one asks Astral.
 - The data's format changes by adding a file to `schema/`, never by editing one.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.

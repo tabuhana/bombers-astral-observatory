@@ -177,7 +177,16 @@ fn befriend(turn: &Transaction, one: &str, other: &str) -> Result<()> {
     Ok(())
 }
 
+/// Also takes each out of the other's groups, so becoming friends again later shows
+/// nothing by itself.
 fn part(turn: &Transaction, one: &str, other: &str) -> Result<bool> {
+    for (person, friend) in [(one, other), (other, one)] {
+        turn.execute(
+            "DELETE FROM members WHERE friend = ?2
+             AND in_group IN (SELECT id FROM friend_groups WHERE person = ?1)",
+            [person, friend],
+        )?;
+    }
     let parted = turn.execute(
         "DELETE FROM friends WHERE (person = ?1 AND friend = ?2) OR (person = ?2 AND friend = ?1)",
         [one, other],
@@ -190,7 +199,7 @@ fn take_back(turn: &Transaction, asker: &str, asked: &str) -> Result<bool> {
     Ok(turn.execute(request, [asker, asked])? > 0)
 }
 
-fn are_friends(db: &Connection, one: &str, other: &str) -> Result<bool> {
+pub(crate) fn are_friends(db: &Connection, one: &str, other: &str) -> Result<bool> {
     let friends = "SELECT 1 FROM friends WHERE person = ?1 AND friend = ?2";
     Ok(db.prepare_cached(friends)?.exists([one, other])?)
 }

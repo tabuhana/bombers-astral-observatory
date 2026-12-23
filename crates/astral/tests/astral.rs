@@ -11,8 +11,8 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Response, StatusCode, redirect};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{
-    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, SIGN_IN, STATUS,
-    Start, fingerprint,
+    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, PLACES, PROFILE,
+    SIGN_IN, STATUS, Start, fingerprint,
 };
 
 const PORT: u16 = 50_000;
@@ -269,6 +269,8 @@ async fn a_stranger_calling_too_often_is_stopped_at_every_door() {
         CONNECT,
         FRIENDS,
         STATUS,
+        PROFILE,
+        PLACES,
     ] {
         let fake = Fake::start_with(|astral| astral.with_limit(Limit::new(2))).await;
         let door = fake.url(door);

@@ -1,9 +1,9 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use reqwest::{Client, RequestBuilder, Response};
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
-use shared::{FRIENDS, STATUS};
+use shared::{FRIENDS, PLACES, PROFILE, STATUS};
 use url::Url;
 
 use crate::local::{Answer, Ask};
@@ -16,6 +16,8 @@ pub struct Astral {
     http: Client,
     friends: Url,
     status: Url,
+    profile: Url,
+    places: Url,
     key: String,
 }
 
@@ -25,12 +27,15 @@ impl Astral {
             http: Client::builder().timeout(WAIT).build()?,
             friends: address.join(FRIENDS)?,
             status: address.join(STATUS)?,
+            profile: address.join(PROFILE)?,
+            places: address.join(PLACES)?,
             key: key.to_string(),
         })
     }
 
     pub async fn answer(&self, ask: Ask) -> Result<Answer> {
         let friends = self.friends.clone();
+        let profile = self.profile.clone();
         Ok(match ask {
             Ask::Who | Ask::Off => Answer::Off,
             Ask::Friends => Answer::Friends(self.send(self.http.get(friends)).await?),
@@ -42,13 +47,51 @@ impl Astral {
                     .await?;
                 Answer::Status(status)
             }
+            Ask::Mine => Answer::Mine(self.send(self.http.get(profile)).await?),
+            Ask::View(friend) => {
+                let mut theirs = profile;
+                if let Ok(mut path) = theirs.path_segments_mut() {
+                    path.push(&friend);
+                }
+                let theirs = self.http.get(theirs);
+                Answer::Theirs(self.unless(StatusCode::NOT_FOUND, theirs).await?)
+            }
+            Ask::Look(look) => {
+                let look = self.http.post(self.places.clone()).json(&look);
+                Answer::Found(self.unless(StatusCode::SERVICE_UNAVAILABLE, look).await?)
+            }
+            Ask::Edit(edit) => {
+                Answer::Edited(self.send(self.http.post(profile).json(&edit)).await?)
+            }
         })
     }
 
-    async fn ask(&self, asked: RequestBuilder) -> Result<Response> {
+    /// None when Astral answers with `not`.
+    async fn unless<T: DeserializeOwned>(
+        &self,
+        not: StatusCode,
+        asked: RequestBuilder,
+    ) -> Result<Option<T>> {
+        let answer = self.reach(asked).await?;
+        if answer.status() == not {
+            return Ok(None);
+        }
+        let answer = answer.error_for_status().context("Astral said no")?;
+        Ok(Some(
+            answer.json().await.context("Astral said something odd")?,
+        ))
+    }
+
+    async fn reach(&self, asked: RequestBuilder) -> Result<Response> {
         let answer = asked.bearer_auth(&self.key).send().await;
-        let answer = answer.context("Astral can't be reached")?;
-        answer.error_for_status().context("Astral said no")
+        answer.context("Astral can't be reached")
+    }
+
+    async fn ask(&self, asked: RequestBuilder) -> Result<Response> {
+        self.reach(asked)
+            .await?
+            .error_for_status()
+            .context("Astral said no")
     }
 
     async fn send<T: DeserializeOwned>(&self, asked: RequestBuilder) -> Result<T> {

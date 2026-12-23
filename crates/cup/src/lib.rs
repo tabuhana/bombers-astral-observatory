@@ -4,6 +4,8 @@ mod astral;
 mod browser;
 mod device;
 mod friends;
+mod groups;
+mod here;
 mod home;
 mod inherit;
 mod keys;
@@ -12,6 +14,8 @@ mod local;
 mod name;
 mod off;
 mod on;
+mod places;
+mod profile;
 mod sign_in;
 mod status;
 mod stay;
@@ -21,9 +25,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 pub use friends::{Act, page};
+pub use here::here;
 pub use home::Home;
 pub use keys::{Keys, SystemKeys};
 pub use local::{Answer, Ask, ask};
+pub use profile::my_page;
 pub use stay::stay;
 use tokio::task::spawn_blocking;
 
@@ -37,6 +43,8 @@ pub struct Cup {
     pub show: Box<dyn Fn(&str) + Send + Sync>,
     /// Asks someone a question, and waits for what they type.
     pub ask: Arc<Question>,
+    /// About where it is, when it says.
+    pub here: Arc<Where>,
 }
 
 impl Cup {
@@ -47,4 +55,5 @@ impl Cup {
     }
 }
 
+pub type Where = dyn Fn() -> Option<(f64, f64)> + Send + Sync;
 pub type Question = dyn Fn(&str) -> Result<String> + Send + Sync;

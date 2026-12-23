@@ -9,9 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use cup::{Act, Answer, Ask, Cup, Home, Keys, ask, page};
+use cup::{Act, Answer, Ask, Cup, Home, Keys, ask, my_page, page};
 use fake::Fake;
-use shared::Status;
+use shared::{Status, Thing};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
 use tokio::time::{sleep, timeout};
@@ -65,6 +65,7 @@ impl Computer {
                 tokio::spawn(reqwest::get(page.to_string()));
             }),
             ask: Arc::new(move |_| typed.lock().unwrap().pop().context("asked too often")),
+            here: Arc::new(|| Some((47.475, -122.21))),
         };
         Self {
             cup: Arc::new(cup),
@@ -208,6 +209,116 @@ async fn a_status_stays_as_it_was_set() {
 }
 
 #[tokio::test]
+async fn a_profile_and_who_sees_it() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    let kafei = on_as(&fake, "8", "Kafei", &[""]).await;
+    let code = anju.cup.friends().await.unwrap().code;
+    kafei.cup.add(&code).await.unwrap();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+    let thing = |word| Thing::called(word).unwrap();
+    let words = |all: &[&str]| all.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    let sees = async || kafei.cup.view("anju").await.unwrap();
+    assert_eq!(sees().await, "Anju\n  Nothing here yet.");
+
+    let told = anju.cup.share(thing("birthday"), &words(&["close"])).await;
+    let told = told.unwrap_err().to_string();
+    assert!(told.contains("isn't on your profile yet"), "{told}");
+    let said = anju
+        .cup
+        .fill(thing("about"), "I run the inn")
+        .await
+        .unwrap();
+    assert_eq!(said, "About: I run the inn\nSeen by all your friends.");
+    let said = anju.cup.fill(thing("birthday"), "03-14").await.unwrap();
+    assert!(said.starts_with("Birthday: March 14\nSeen by none of your friends."));
+
+    let told = anju.cup.share(thing("birthday"), &words(&["close"])).await;
+    let told = told.unwrap_err().to_string();
+    assert!(told.contains("no group called close"), "{told}");
+    let said = anju.cup.join("close", &words(&["kafei"])).await.unwrap();
+    assert_eq!(said, "close: Kafei");
+    let said = anju.cup.share(thing("birthday"), &words(&["Close"])).await;
+    assert_eq!(said.unwrap(), "Birthday: March 14\nSeen by close.");
+    let page = "Anju\n  About: I run the inn\n  Birthday: March 14";
+    assert_eq!(sees().await, page);
+    let mine = my_page(&anju.cup.mine().await.unwrap());
+    assert!(
+        mine.contains("  Birthday: March 14\n    seen by close\n"),
+        "{mine}"
+    );
+
+    let two = anju
+        .cup
+        .share(thing("birthday"), &words(&["nobody", "close"]))
+        .await;
+    assert!(two.is_err());
+    let said = anju.cup.leave("close", &[]).await.unwrap();
+    assert!(said.starts_with("close is gone."));
+    assert_eq!(sees().await, "Anju\n  About: I run the inn");
+    anju.cup.clear(thing("about")).await.unwrap();
+    assert_eq!(sees().await, "Anju\n  Nothing here yet.");
+    let told = kafei.cup.view("Sakon").await.unwrap_err().to_string();
+    assert_eq!(told, "You have no friend called Sakon.");
+}
+
+#[tokio::test]
+async fn a_location_is_a_real_place() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &["", "2", "no", ""]).await;
+    let location = Thing::called("location").unwrap();
+    let lives = async |typed| anju.cup.fill(location, typed).await;
+    let told = lives("Tokyo").await.unwrap_err().to_string();
+    assert!(told.contains("still getting its list"), "{told}");
+    fake.places.refresh().await.unwrap();
+
+    let said = lives("東京").await.unwrap();
+    assert!(
+        said.starts_with("Location: Tokyo, Tokyo, Japan\n"),
+        "{said}"
+    );
+    assert!(said.contains("Time zone: Asia/Tokyo ("), "{said}");
+    assert!(said.ends_with("Whoever runs Astral can see your town too."));
+
+    let said = lives("Paris").await.unwrap();
+    assert!(
+        said.starts_with("Location: Paris, Texas, United States\n"),
+        "{said}"
+    );
+    let told = lives("here").await.unwrap_err().to_string();
+    assert_eq!(told, "Nothing changed.");
+    let said = lives("Here").await.unwrap();
+    assert!(
+        said.starts_with("Location: Renton, Washington, United States\n"),
+        "{said}"
+    );
+    let told = lives("Clock Town").await.unwrap_err().to_string();
+    assert!(told.starts_with("No place called Clock Town."), "{told}");
+}
+
+#[tokio::test]
+async fn a_computer_that_wont_say_where_it_is() {
+    let fake = Fake::start().await;
+    let mut anju = Computer::new(&fake.url(""));
+    Arc::get_mut(&mut anju.cup).unwrap().here = Arc::new(|| None);
+    anju.on().await;
+    fake.places.refresh().await.unwrap();
+    let location = Thing::called("location").unwrap();
+    let told = anju
+        .cup
+        .fill(location, "here")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        told.contains("Turn location on in Windows Settings"),
+        "{told}"
+    );
+    assert!(told.ends_with("or type a town instead."), "{told}");
+    assert!(anju.cup.mine().await.unwrap().things.is_empty());
+}
+
+#[tokio::test]
 async fn two_with_the_same_name_are_told_apart() {
     let fake = Fake::start().await;
     let anju = on_as(&fake, "7", "Anju", &["", "3", "2"]).await;
@@ -325,6 +436,7 @@ async fn turns_on() {
         program: env!("CARGO_BIN_EXE_cup").into(),
         show: Box::new(|_| panic!("asked to sign in")),
         ask: Arc::new(|_| panic!("asked something")),
+        here: Arc::new(|| None),
     };
     assert_eq!(cup.on().await.unwrap(), BACK);
 }

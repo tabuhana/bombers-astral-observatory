@@ -18,6 +18,7 @@ futures-util = "0.3"
 gethostname = "1"
 getrandom = "0.4"
 interprocess = { version = "2", features = ["tokio"] }
+jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 keyring = "4"
 open = "5"
 reqwest = { version = "0.13", features = ["form", "json"] }
@@ -32,7 +33,9 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-
 tower-http = { version = "0.7", features = ["timeout"] }
 ulid = "3"
 url = "2"
+windows = { version = "0.101", features = ["Devices_Geolocation", "Foundation"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

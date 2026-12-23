@@ -51,21 +51,31 @@ impl Cup {
     /// Says how it went.
     pub async fn act(&self, act: Act, name: &str) -> Result<String> {
         let friends = self.friends().await?;
-        let who = self.pick(act.on(friends), act, name).await?;
+        let who = self
+            .pick(act.on(friends), name, act.nobody(name.trim()))
+            .await?;
         match self.change(act.change(who.id)).await? {
             Changed::Done => Ok(act.said(&who.name)),
             _ => bail!("{}", act.nobody(&who.name)),
         }
     }
 
-    async fn pick(&self, from: Vec<Other>, act: Act, name: &str) -> Result<Other> {
+    pub(crate) async fn friend(&self, name: &str) -> Result<Other> {
+        let Friends {
+            online, offline, ..
+        } = self.friends().await?;
+        let nobody = format!("You have no friend called {}.", name.trim());
+        self.pick([online, offline].concat(), name, nobody).await
+    }
+
+    async fn pick(&self, from: Vec<Other>, name: &str, nobody: String) -> Result<Other> {
         let wanted = name.trim().to_lowercase();
         let mut named: Vec<Other> = from
             .into_iter()
             .filter(|other| other.name.to_lowercase() == wanted)
             .collect();
         let place = match named.len() {
-            0 => bail!("{}", act.nobody(name.trim())),
+            0 => bail!("{nobody}"),
             1 => 0,
             many => {
                 let mut question = String::new();
