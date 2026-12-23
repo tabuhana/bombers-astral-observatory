@@ -23,6 +23,8 @@ fi
 command -v sqlite3 >/dev/null || apt-get install -y -q sqlite3
 install -d -m 700 /var/backups/astral
 install -m 755 backup.sh /usr/local/bin/astral-backup
+install -m 755 away.sh /usr/local/bin/astral-away
+install -m 755 restore.sh /usr/local/bin/astral-restore
 install -m 755 astral-update.sh /usr/local/bin/astral-update
 install -m 644 astral-backup.service astral-backup.timer /etc/systemd/system/
 systemctl daemon-reload

@@ -6,4 +6,7 @@ new=$(mktemp -d)
 trap 'rm -rf "$new"' EXIT
 curl -fsSL https://github.com/tabuhana/bombers-astral-observatory/releases/latest/download/astral.tar.gz |
 	tar xz -C "$new"
-bash "$new/put.sh"
+went=0
+bash "$new/put.sh" || went=$?
+astral-away check || true
+exit "$went"

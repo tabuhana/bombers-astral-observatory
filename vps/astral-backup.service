@@ -1,6 +1,9 @@
 [Unit]
 Description=A copy of everything Astral keeps
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/astral-backup
+ExecStart=/usr/local/bin/astral-away

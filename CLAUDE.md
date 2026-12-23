@@ -12,7 +12,8 @@ each piece against: `../docs/features/astral-lessons.md`.
 
 ```
 scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
-vps/                      how Astral runs there: the service, the nightly copy, `astral-update`
+vps/                      how Astral runs there: the service, the nightly copy and sending it away,
+                          `astral-update`, `astral-away`, `astral-restore`
 .github/workflows/        checks every push, and builds what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
 crates/astral/src/        a library, and `astral` over it
