@@ -6,15 +6,15 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
-use shared::{Back, Claim, SignedIn, Start, fingerprint};
+use shared::{Back, Claim, Claimed, Device, Start, fingerprint, good_name};
 
 use crate::app::Astral;
+use crate::discord::Account;
 use crate::problem::Problem;
-use crate::store::Person;
 
 /// Someone Discord vouched for, until their `cup` comes for the key.
 pub struct Waiting {
-    person: Person,
+    account: Account,
     proof: String,
 }
 
@@ -64,9 +64,8 @@ pub async fn back(
 /// What `cup` trades for its key.
 async fn vouched(astral: &Astral, start: Start, code: &str) -> Result<String> {
     let account = astral.discord.who(code).await?;
-    let person = astral.store.welcome(account.id, account.name).await?;
     let proof = start.proof;
-    astral.waiting.keep(Waiting { person, proof })
+    astral.waiting.keep(Waiting { account, proof })
 }
 
 /// `cup` itself, so the key is never in a browser or an address.
@@ -79,7 +78,20 @@ pub async fn claim(
     else {
         return Ok(StatusCode::UNAUTHORIZED.into_response());
     };
-    let key = astral.store.sign_in(waiting.person.id).await?;
-    let name = waiting.person.name;
-    Ok(Json(SignedIn { key, name }).into_response())
+    let discord = waiting.account.id.clone();
+    let person = match (astral.store.find(discord.clone()).await?, claim.name) {
+        (Some(person), _) => person,
+        (None, Some(name)) => match good_name(&name) {
+            Ok(name) => astral.store.join(discord, name).await?,
+            Err(why) => return Ok((StatusCode::BAD_REQUEST, why).into_response()),
+        },
+        (None, None) => {
+            let suggested = good_name(&waiting.account.name).ok();
+            let code = astral.waiting.keep(waiting)?;
+            return Ok(Json(Claimed::New { code, suggested }).into_response());
+        }
+    };
+    let device = Device::new(&claim.device.name, claim.device.kind);
+    let key = astral.store.sign_in(person.id, device).await?;
+    Ok(Json(Claimed::SignedIn { key }).into_response())
 }

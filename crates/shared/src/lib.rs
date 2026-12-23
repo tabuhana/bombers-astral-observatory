@@ -1,18 +1,22 @@
 //! Everything `cup` and Astral send each other, written once so they can't disagree.
 
+mod device;
+mod name;
 mod secret;
 
 use serde::{Deserialize, Serialize};
 
+pub use device::{Device, Kind};
+pub use name::good_name;
 use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
 
 /// Where a browser goes to sign in, with `Start` in the address.
-pub const SIGN_IN: &str = "/sign-in";
-/// Where `cup` trades a `Claim` for `SignedIn`.
-pub const CLAIM: &str = "/sign-in/claim";
+pub const SIGN_IN: &str = "/api/sign-in";
+/// Where `cup` trades a `Claim` for its key.
+pub const CLAIM: &str = "/api/sign-in/claim";
 /// The line `cup` holds open while it is on, with its key as the bearer.
-pub const CONNECT: &str = "/connect";
+pub const CONNECT: &str = "/api/connect";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Start {
@@ -41,12 +45,23 @@ pub struct Claim {
     pub code: String,
     /// What `Start::proof` is the fingerprint of.
     pub secret: String,
+    pub device: Device,
+    /// What someone new picked to be called.
+    pub name: Option<String>,
 }
 
+/// What Astral says to a `Claim`.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct SignedIn {
-    pub key: String,
-    pub name: String,
+#[serde(tag = "says", rename_all = "kebab-case")]
+pub enum Claimed {
+    SignedIn {
+        key: String,
+    },
+    /// Nobody here yet: claim again with this code and a name.
+    New {
+        code: String,
+        suggested: Option<String>,
+    },
 }
 
 /// What Astral says over the open line.

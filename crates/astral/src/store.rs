@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use shared::{fingerprint, new_secret};
+use shared::{Device, fingerprint, new_secret};
 use ulid::Ulid;
 
 const FORMAT: i64 = 1;
@@ -16,6 +16,13 @@ const WAIT: Duration = Duration::from_secs(5);
 pub struct Person {
     pub id: String,
     pub name: String,
+}
+
+/// Someone, on one of their devices.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Session {
+    pub person: Person,
+    key: String,
 }
 
 /// Everything Astral keeps, in one file.
@@ -43,8 +50,21 @@ impl Store {
             .await
     }
 
-    /// The person with this Discord account, made the first time they come.
-    pub async fn welcome(&self, discord: String, name: String) -> Result<Person> {
+    /// The person with this Discord account.
+    pub async fn find(&self, discord: String) -> Result<Option<Person>> {
+        self.with(move |db| {
+            let found = db.query_row(
+                "SELECT id, name FROM people WHERE discord = ?1",
+                [&discord],
+                person,
+            );
+            Ok(found.optional()?)
+        })
+        .await
+    }
+
+    /// Someone new. If they joined a moment ago on another device, they stay who they were.
+    pub async fn join(&self, discord: String, name: String) -> Result<Person> {
         self.with(move |db| {
             let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             turn.execute(
@@ -63,16 +83,17 @@ impl Store {
         .await
     }
 
-    /// A new key for one computer. This is the only time the key itself is seen.
-    pub async fn sign_in(&self, person: String) -> Result<String> {
+    /// A new key for one device. This is the only time the key itself is seen.
+    pub async fn sign_in(&self, person: String, device: Device) -> Result<String> {
         let key = new_secret()?;
         let kept = fingerprint(&key);
         self.with(move |db| {
             let now = now()?;
             db.execute("DELETE FROM sessions WHERE used < ?1", [stale(now)])?;
             db.execute(
-                "INSERT INTO sessions (key, person, made, used) VALUES (?1, ?2, ?3, ?3)",
-                params![kept, person, now],
+                "INSERT INTO sessions (key, person, device, kind, made, used)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                params![kept, person, device.name, device.kind.word(), now],
             )?;
             Ok(())
         })
@@ -81,7 +102,7 @@ impl Store {
     }
 
     /// Whose key this is.
-    pub async fn whose(&self, key: &str) -> Result<Option<Person>> {
+    pub async fn whose(&self, key: &str) -> Result<Option<Session>> {
         let kept = fingerprint(key);
         self.with(move |db| {
             let now = now()?;
@@ -100,7 +121,17 @@ impl Store {
                     params![kept, now],
                 )?;
             }
-            Ok(found)
+            Ok(found.map(|person| Session { person, key: kept }))
+        })
+        .await
+    }
+
+    /// Counts as using the key. False when that device was signed out.
+    pub async fn still_uses(&self, session: &Session) -> Result<bool> {
+        let key = session.key.clone();
+        self.with(move |db| {
+            let used = "UPDATE sessions SET used = ?2 WHERE key = ?1";
+            Ok(db.execute(used, params![key, now()?])? > 0)
         })
         .await
     }
@@ -148,6 +179,8 @@ fn stale(now: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    use shared::Kind;
+
     use super::*;
 
     fn store() -> (tempfile::TempDir, Store) {
@@ -156,35 +189,63 @@ mod tests {
         (folder, store)
     }
 
-    async fn come(store: &Store, discord: &str, name: &str) -> Person {
-        let come = store.welcome(discord.to_string(), name.to_string());
-        come.await.unwrap()
+    async fn join(store: &Store, discord: &str, name: &str) -> Person {
+        let join = store.join(discord.to_string(), name.to_string());
+        join.await.unwrap()
+    }
+
+    async fn sign_in(store: &Store, person: &Person) -> String {
+        let device = Device::new("Inn", Kind::Laptop);
+        store.sign_in(person.id.clone(), device).await.unwrap()
+    }
+
+    async fn last_used(store: &Store, seconds: i64) {
+        let age = move |db: &mut Connection| {
+            db.execute("UPDATE sessions SET used = ?1", [seconds])?;
+            Ok(())
+        };
+        store.with(age).await.unwrap();
     }
 
     #[tokio::test]
     async fn coming_back_is_the_same_person_with_the_same_name() {
         let (folder, store) = store();
-        let anju = come(&store, "7", "Anju").await;
-        let kafei = come(&store, "8", "Kafei").await;
-        assert_ne!(anju.id, kafei.id);
+        assert_eq!(store.find("7".to_string()).await.unwrap(), None);
+        let anju = join(&store, "7", "Anju").await;
         drop(store);
 
         let store = Store::open(folder.path()).unwrap();
-        assert_eq!(come(&store, "7", "Other").await, anju);
+        assert_eq!(
+            store.find("7".to_string()).await.unwrap(),
+            Some(anju.clone())
+        );
+        assert_eq!(join(&store, "7", "Other").await, anju);
+    }
+
+    #[tokio::test]
+    async fn two_people_can_have_the_same_name() {
+        let (_folder, store) = store();
+        let one = join(&store, "7", "Anju").await;
+        let other = join(&store, "8", "Anju").await;
+
+        assert_eq!(one.name, other.name);
+        assert_ne!(one.id, other.id);
     }
 
     #[tokio::test]
     async fn a_key_opens_one_persons_door_and_is_not_kept() {
         let (_folder, store) = store();
-        let anju = come(&store, "7", "Anju").await;
-        let key = store.sign_in(anju.id.clone()).await.unwrap();
+        let anju = join(&store, "7", "Anju").await;
+        let key = sign_in(&store, &anju).await;
 
-        assert_eq!(store.whose(&key).await.unwrap(), Some(anju));
+        assert_eq!(store.whose(&key).await.unwrap().unwrap().person, anju);
         assert_eq!(store.whose("guess").await.unwrap(), None);
-        let kept: String = store
-            .with(|db| Ok(db.query_row("SELECT key FROM sessions", [], |row| row.get(0))?))
-            .await
-            .unwrap();
+        let row = |db: &mut Connection| {
+            let row = "SELECT key, device, kind FROM sessions";
+            Ok(db.query_row(row, [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?)
+        };
+        let (kept, device, kind): (String, String, String) = store.with(row).await.unwrap();
+        assert_eq!((device.as_str(), kind.as_str()), ("Inn", "laptop"));
         assert_ne!(kept, key);
         assert_eq!(store.whose(&kept).await.unwrap(), None);
     }
@@ -192,16 +253,23 @@ mod tests {
     #[tokio::test]
     async fn a_key_nobody_used_for_a_month_is_no_good() {
         let (_folder, store) = store();
-        let anju = come(&store, "7", "Anju").await;
-        let key = store.sign_in(anju.id).await.unwrap();
-        let long_ago = stale(now().unwrap()) - 1;
-        let age = move |db: &mut Connection| {
-            db.execute("UPDATE sessions SET used = ?1", [long_ago])?;
-            Ok(())
-        };
-        store.with(age).await.unwrap();
+        let anju = join(&store, "7", "Anju").await;
+        let key = sign_in(&store, &anju).await;
+        last_used(&store, stale(now().unwrap()) - 1).await;
 
         assert_eq!(store.whose(&key).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn being_on_for_a_month_is_using_the_key() {
+        let (_folder, store) = store();
+        let anju = join(&store, "7", "Anju").await;
+        let key = sign_in(&store, &anju).await;
+        let session = store.whose(&key).await.unwrap().unwrap();
+        last_used(&store, stale(now().unwrap()) - 1).await;
+
+        assert!(store.still_uses(&session).await.unwrap());
+        assert!(store.whose(&key).await.unwrap().is_some());
     }
 
     #[tokio::test]

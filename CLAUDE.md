@@ -27,6 +27,8 @@ crates/astral/tests/      fake/ is a whole Astral with a pretend Discord
 crates/cup/src/           a library, and `cup` over it
   on.rs, off.rs           the commands
   sign_in.rs, browser.rs  signing in, and the browser coming back
+  name.rs                 asking someone new what they want to be called
+  device.rs               what this computer is called, and what kind it is
   stay.rs                 the part that stays on. Only it connects
   line.rs                 the open line to Astral
   local.rs                how the commands talk to the part that stays on
@@ -44,9 +46,16 @@ crates/cup/tests/         the real `cup` with a real Astral
   goes through Discord and comes back to `cup` with a one-use code; `cup` trades the
   code and the secret for its key. The key is never in an address or a browser.
 - A key belongs to one computer and never changes, so a lost reply can't sign anyone
-  out. Astral keeps only its fingerprint, and forgets it after 30 days unused.
+  out. Astral keeps only its fingerprint, and forgets it after 30 days unused. Being on
+  counts as using it, once a day.
+- Someone new picks their own name; Discord's is only suggested. Until they do there is
+  no account. Two people can have the same name: friends are added by code.
+- Every sign-in keeps the device's name and kind, for the list of devices that comes later.
 - Being connected is being online. It is only in memory, and never logged.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
+- Its address is `https://bombers.hanascript.com`, the same as today's server. Everything
+  Astral answers starts with `/api`, which today's server doesn't use, so Caddy can tell
+  them apart until today's server goes.
 - A new `FromAstral` message has to be one an older `cup` can ignore.
 
 ## Rules

@@ -23,10 +23,10 @@ impl Cup {
         {
             return Ok(said);
         }
-        let signed_in = self.sign_in().await?;
-        let key = signed_in.key.clone();
-        self.keys(move |keys| keys.save(&key)).await?;
-        let began = self.begin(&signed_in.key).await?;
+        let key = self.sign_in().await?;
+        let save = key.clone();
+        self.keys(move |keys| keys.save(&save)).await?;
+        let began = self.begin(&key).await?;
         began.ok_or_else(|| anyhow!("Astral didn't accept the sign-in it just gave"))
     }
 

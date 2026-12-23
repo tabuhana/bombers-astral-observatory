@@ -21,7 +21,8 @@ use crate::store::Store;
 const LONGEST: Duration = Duration::from_secs(30);
 const BIGGEST: usize = 16 * 1024;
 const AT_DISCORD: Duration = Duration::from_secs(10 * 60);
-const FOR_CUP: Duration = Duration::from_secs(2 * 60);
+// Long enough to think of a name.
+const FOR_CUP: Duration = Duration::from_secs(10 * 60);
 const CALLS_A_MINUTE: u32 = 60;
 
 /// All that a request can reach.
@@ -40,6 +41,8 @@ pub struct Pace {
     pub ping: Duration,
     /// Silent for this long is gone.
     pub gone: Duration,
+    /// How often being on counts as using the key.
+    pub using: Duration,
 }
 
 impl Default for Pace {
@@ -47,6 +50,7 @@ impl Default for Pace {
         Self {
             ping: Duration::from_secs(25),
             gone: Duration::from_secs(60),
+            using: Duration::from_secs(24 * 60 * 60),
         }
     }
 }
@@ -80,9 +84,9 @@ impl Astral {
 pub fn routes(astral: impl Into<Arc<Astral>>) -> Router {
     let astral = astral.into();
     Router::new()
-        .route("/health", get(health))
+        .route("/api/health", get(health))
         .route(SIGN_IN, get(sign_in::start))
-        .route("/sign-in/back", get(sign_in::back))
+        .route("/api/sign-in/back", get(sign_in::back))
         .route(CLAIM, post(sign_in::claim))
         .route(CONNECT, get(connect))
         // An open line has already answered by the time this could cut it.

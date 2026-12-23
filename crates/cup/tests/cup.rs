@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use cup::{Answer, Ask, Cup, Home, Keys, ask};
 use fake::Fake;
 use tempfile::TempDir;
@@ -41,7 +41,14 @@ struct Computer {
 }
 
 impl Computer {
+    /// Whoever is asked something here presses Enter.
     fn new(astral: &str) -> Self {
+        Self::typing(astral, &[""])
+    }
+
+    fn typing(astral: &str, typed: &[&str]) -> Self {
+        let typed: Vec<_> = typed.iter().rev().map(|line| line.to_string()).collect();
+        let typed = Mutex::new(typed);
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().to_path_buf();
         let keys = Arc::new(Memory::default());
@@ -55,6 +62,7 @@ impl Computer {
                 count.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(reqwest::get(page.to_string()));
             }),
+            ask: Arc::new(move |_| typed.lock().unwrap().pop().context("asked too often")),
         };
         Self {
             cup: Arc::new(cup),
@@ -109,6 +117,17 @@ async fn on_and_off() {
 
     assert_eq!(computer.on().await, ON);
     assert_eq!(computer.shown.load(Ordering::SeqCst), 1, "signed in twice");
+}
+
+#[tokio::test]
+async fn someone_new_is_asked_their_name_until_it_is_one() {
+    let fake = Fake::start().await;
+    let computer = Computer::typing(&fake.url(""), &["A", "Innkeeper"]);
+
+    assert_eq!(computer.on().await, "You're on, Innkeeper.");
+    computer.off().await;
+    computer.keys.save("old").unwrap();
+    assert_eq!(computer.on().await, "You're on, Innkeeper.", "asked again");
 }
 
 #[tokio::test]
@@ -194,6 +213,7 @@ async fn turns_on() {
         keys: Arc::new(keys),
         program: env!("CARGO_BIN_EXE_cup").into(),
         show: Box::new(|_| panic!("asked to sign in")),
+        ask: Arc::new(|_| panic!("asked something")),
     };
     assert_eq!(cup.on().await.unwrap(), ON);
 }

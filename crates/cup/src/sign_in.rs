@@ -2,19 +2,19 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use reqwest::Client;
-use shared::{CLAIM, Claim, SIGN_IN, SignedIn, Start, fingerprint, new_secret};
+use shared::{CLAIM, Claim, Claimed, SIGN_IN, Start, fingerprint, new_secret};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 
-use crate::Cup;
 use crate::browser::comes_back;
+use crate::{Cup, device};
 
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 const WAIT: Duration = Duration::from_secs(30);
 
 impl Cup {
-    /// Through Discord, in the browser. The first time also makes the account.
-    pub(crate) async fn sign_in(&self) -> Result<SignedIn> {
+    /// Through Discord, in the browser. The first time also makes the account. Gives the key.
+    pub(crate) async fn sign_in(&self) -> Result<String> {
         let door = TcpListener::bind("127.0.0.1:0").await?;
         let secret = new_secret()?;
         let start = Start {
@@ -32,12 +32,26 @@ impl Cup {
         let code = back
             .code
             .context("Signing in didn't work. Type cup on to try again.")?;
-        self.claim(Claim { code, secret }).await
+        let mut claim = Claim {
+            code,
+            secret,
+            device: device::this_one(),
+            name: None,
+        };
+        loop {
+            match self.claim(&claim).await? {
+                Claimed::SignedIn { key } => return Ok(key),
+                Claimed::New { code, suggested } => {
+                    claim.name = Some(self.pick_name(suggested).await?);
+                    claim.code = code;
+                }
+            }
+        }
     }
 
-    async fn claim(&self, claim: Claim) -> Result<SignedIn> {
+    async fn claim(&self, claim: &Claim) -> Result<Claimed> {
         let http = Client::builder().timeout(WAIT).build()?;
-        let asked = http.post(self.home.astral.join(CLAIM)?).json(&claim);
+        let asked = http.post(self.home.astral.join(CLAIM)?).json(claim);
         let answer = asked.send().await.context("Astral can't be reached")?;
         let answer = answer
             .error_for_status()

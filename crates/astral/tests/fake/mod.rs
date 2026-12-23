@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use astral::{Astral, Discord, Sites, Store, routes};
 use axum::extract::{Form, Query, State};
@@ -30,11 +31,12 @@ pub struct Fake {
     runtime: Option<Runtime>,
 }
 
-/// Anju is at the browser. Her Discord id is 7.
+/// Anju is at the browser, unless `called` says so. Her Discord id is 7.
 #[derive(Default)]
 pub struct FakeDiscord {
     pub says_no: AtomicBool,
     pub given_back: AtomicUsize,
+    pub called: Mutex<Option<String>>,
 }
 
 impl Fake {
@@ -66,7 +68,7 @@ impl Fake {
             page: format!("{site}/authorize"),
             api: site,
         };
-        let back = format!("http://{address}/sign-in/back");
+        let back = format!("http://{address}/api/sign-in/back");
         let asking = Discord::new("astral".into(), "secret".into(), back, sites).unwrap();
         let astral = Arc::new(change(Astral::new(store.clone(), asking)));
 
@@ -86,6 +88,11 @@ impl Fake {
 
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.address)
+    }
+
+    #[allow(dead_code, reason = "only Astral's own tests look inside")]
+    pub fn file(&self) -> PathBuf {
+        self.folder.as_ref().unwrap().path().join("astral.db")
     }
 
     #[allow(dead_code, reason = "only cup's tests stop Astral")]
@@ -146,14 +153,16 @@ async fn token(headers: HeaderMap, Form(sent): Form<Fields>) -> Result<Json<Valu
     let good = headers["authorization"] == "Basic YXN0cmFsOnNlY3JldA=="
         && sent["code"] == "from-discord"
         && sent["grant_type"] == "authorization_code"
-        && sent["redirect_uri"].ends_with("/sign-in/back");
+        && sent["redirect_uri"].ends_with("/api/sign-in/back");
     good.then(|| Json(json!({ "access_token": "token" })))
         .ok_or(StatusCode::BAD_REQUEST)
 }
 
-async fn me(headers: HeaderMap) -> Json<Value> {
+async fn me(State(discord): State<Arc<FakeDiscord>>, headers: HeaderMap) -> Json<Value> {
     assert_eq!(headers["authorization"], "Bearer token");
-    Json(json!({ "id": "7", "username": "anju_inn", "global_name": "Anju" }))
+    let called = discord.called.lock().unwrap().clone();
+    let name = called.unwrap_or_else(|| "Anju".to_string());
+    Json(json!({ "id": "7", "username": "anju_inn", "global_name": name }))
 }
 
 async fn give_back(State(discord): State<Arc<FakeDiscord>>, Form(sent): Form<Fields>) {

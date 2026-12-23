@@ -16,4 +16,4 @@ pub use app::{Astral, Pace, routes};
 pub use discord::{Discord, Sites};
 pub use limit::Limit;
 pub use settings::Settings;
-pub use store::{Person, Store};
+pub use store::{Person, Session, Store};

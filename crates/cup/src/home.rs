@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use url::{Host, Url};
 
-const ASTRAL: &str = "https://astral.hanascript.com";
+const ASTRAL: &str = "https://bombers.hanascript.com";
 pub const FOLDER: &str = "CUP_HOME";
 pub const ADDRESS: &str = "CUP_ASTRAL";
 
@@ -74,9 +74,9 @@ mod tests {
     fn a_key_only_ever_travels_privately() {
         let private = |address| private(&Url::parse(address).unwrap());
 
-        assert!(private("https://astral.example.com"));
+        assert!(private("https://bombers.example.com"));
         assert!(private("http://127.0.0.1:4000"));
-        assert!(!private("http://astral.example.com"));
+        assert!(!private("http://bombers.example.com"));
         assert!(!private("http://127.0.0.1.example.com"));
         assert!(!private("ftp://127.0.0.1"));
     }

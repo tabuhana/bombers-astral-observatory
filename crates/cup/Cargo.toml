@@ -11,6 +11,7 @@ anyhow.workspace = true
 clap.workspace = true
 dirs.workspace = true
 futures-util.workspace = true
+gethostname.workspace = true
 interprocess.workspace = true
 keyring.workspace = true
 open.workspace = true
@@ -31,7 +32,8 @@ axum.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
-# The workspace's, except that `inherit.rs` asks Windows for one thing Rust can't.
+# The workspace's, except that `inherit.rs` and `device.rs` each ask Windows for one
+# thing Rust can't.
 [lints.rust]
 unsafe_code = "deny"
 
