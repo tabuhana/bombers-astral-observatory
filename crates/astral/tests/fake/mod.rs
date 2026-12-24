@@ -1,6 +1,7 @@
 //! A whole Astral with a pretend Discord, on this computer, for one test.
 #![allow(dead_code, reason = "each program of tests uses its own part")]
 
+pub mod bucket;
 pub mod towns;
 
 use std::collections::HashMap;
@@ -9,12 +10,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use astral::{Astral, Discord, Places, Sites, Source, Store, routes};
+use astral::{Astral, Bucket, Discord, Places, Sites, Source, Store, keep_tidy, routes};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Redirect;
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use bucket::FakeBucket;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
@@ -28,6 +30,7 @@ pub struct Fake {
     pub places: Places,
     pub address: SocketAddr,
     pub discord: Arc<FakeDiscord>,
+    pub bucket: Arc<FakeBucket>,
     folder: Option<TempDir>,
     // Its own, so stopping it breaks every open line at once, like a real stop.
     runtime: Option<Runtime>,
@@ -53,12 +56,14 @@ impl Fake {
 
     pub async fn start_with(change: impl FnOnce(Astral) -> Astral) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        Self::on(folder, SocketAddr::from(([127, 0, 0, 1], 0)), change).await
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        Self::on(folder, address, Arc::default(), change).await
     }
 
     async fn on(
         folder: TempDir,
         address: SocketAddr,
+        bucket: Arc<FakeBucket>,
         change: impl FnOnce(Astral) -> Astral,
     ) -> Self {
         let runtime = Runtime::new().unwrap();
@@ -66,9 +71,20 @@ impl Fake {
         let discord = Arc::new(FakeDiscord::default());
         let doors = runtime.spawn(async move {
             let astral = TcpListener::bind(address).await.unwrap();
-            (astral, TcpListener::bind("127.0.0.1:0").await.unwrap())
+            let discords = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            (
+                astral,
+                discords,
+                TcpListener::bind("127.0.0.1:0").await.unwrap(),
+            )
         });
-        let (door, discords) = doors.await.unwrap();
+        let (door, discords, buckets) = doors.await.unwrap();
+        let place = format!("http://{}/pictures", buckets.local_addr().unwrap());
+        let kept = Bucket::new(
+            place.parse().unwrap(),
+            "bucket-id".into(),
+            "bucket-secret".into(),
+        );
         let address = door.local_addr().unwrap();
         let site = format!("http://{}", discords.local_addr().unwrap());
         let source = Source {
@@ -83,8 +99,12 @@ impl Fake {
         };
         let back = format!("http://{address}/sign-in/back");
         let asking = Discord::new("astral".into(), "secret".into(), back, sites).unwrap();
-        let astral = Arc::new(change(Astral::new(store.clone(), places.clone(), asking)));
+        let astral = Astral::new(store.clone(), places.clone(), asking);
+        let astral = Arc::new(change(astral.with_bucket(Some(kept.unwrap()))));
 
+        runtime.spawn(keep_tidy(astral.clone()));
+        let pages_of_bucket = bucket::pages(bucket.clone());
+        runtime.spawn(async move { axum::serve(buckets, pages_of_bucket).await });
         let pages = pages(discord.clone());
         runtime.spawn(async move { axum::serve(discords, pages).await });
         let app = routes(astral.clone()).into_make_service_with_connect_info::<SocketAddr>();
@@ -95,6 +115,7 @@ impl Fake {
             places,
             address,
             discord,
+            bucket,
             folder: Some(folder),
             runtime: Some(runtime),
         }
@@ -112,6 +133,7 @@ impl Fake {
         Stopped {
             folder: self.folder.take().unwrap(),
             address: self.address,
+            bucket: self.bucket.clone(),
         }
     }
 }
@@ -127,11 +149,12 @@ impl Drop for Fake {
 pub struct Stopped {
     folder: TempDir,
     address: SocketAddr,
+    bucket: Arc<FakeBucket>,
 }
 
 impl Stopped {
     pub async fn start(self) -> Fake {
-        Fake::on(self.folder, self.address, |astral| astral).await
+        Fake::on(self.folder, self.address, self.bucket, |astral| astral).await
     }
 }
 

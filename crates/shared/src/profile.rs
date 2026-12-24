@@ -33,6 +33,7 @@ pub struct Theirs {
 pub struct Said {
     /// A `Thing`'s word. A newer Astral can have ones this `cup` doesn't know.
     pub what: String,
+    /// For a picture, which version it is.
     pub text: String,
     pub place: Option<Place>,
 }

@@ -5,16 +5,18 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
-use axum::routing::{get, post};
-use shared::{CLAIM, CONNECT, FRIENDS, PLACES, PROFILE, SIGN_IN, STATUS, Start};
+use axum::routing::{get, post, put};
+use shared::{CLAIM, CONNECT, FRIENDS, PICTURES, PLACES, PROFILE, SIGN_IN, STATUS, Start};
 use tower_http::timeout::TimeoutLayer;
 
+use crate::bucket::Bucket;
 use crate::connect::connect;
 use crate::discord::Discord;
 use crate::friends;
 use crate::limit::{Limit, limit};
 use crate::one_use::OneUse;
 use crate::online::Online;
+use crate::pictures::{self, Pictures};
 use crate::places::{Places, look};
 use crate::problem::Problem;
 use crate::profile;
@@ -22,6 +24,8 @@ use crate::sign_in::{self, Waiting};
 use crate::store::Store;
 
 const LONGEST: Duration = Duration::from_secs(30);
+// A big one, over a slow line.
+const LONGEST_PICTURE: Duration = Duration::from_secs(2 * 60);
 const BIGGEST: usize = 16 * 1024;
 const AT_DISCORD: Duration = Duration::from_secs(10 * 60);
 // Long enough to think of a name.
@@ -37,6 +41,7 @@ pub struct Astral {
     pub(crate) waiting: OneUse<Waiting>,
     pub(crate) limit: Limit,
     pub(crate) places: Places,
+    pub(crate) pictures: Pictures,
     pub(crate) pace: Pace,
 }
 
@@ -63,6 +68,7 @@ impl Astral {
     pub fn new(store: Store, places: Places, discord: Discord) -> Self {
         Self {
             places,
+            pictures: Pictures::new(None),
             store,
             discord,
             online: Online::default(),
@@ -71,6 +77,12 @@ impl Astral {
             limit: Limit::new(CALLS_A_MINUTE),
             pace: Pace::default(),
         }
+    }
+
+    /// Without one there are no pictures.
+    pub fn with_bucket(self, bucket: Option<Bucket>) -> Self {
+        let pictures = Pictures::new(bucket);
+        Self { pictures, ..self }
     }
 
     pub fn with_pace(self, pace: Pace) -> Self {
@@ -100,13 +112,23 @@ pub fn routes(astral: impl Into<Arc<Astral>>) -> Router {
         .route(PROFILE, get(profile::mine).post(profile::edit))
         .route(&format!("{PROFILE}/{{friend}}"), get(profile::theirs))
         // An open line has already answered by the time this could cut it.
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            LONGEST,
-        ))
+        .layer(within(LONGEST))
+        .merge(
+            Router::new()
+                .route(&format!("{PICTURES}/{{what}}"), put(pictures::put))
+                .route(
+                    &format!("{PICTURES}/{{person}}/{{version}}"),
+                    get(pictures::get),
+                )
+                .layer(within(LONGEST_PICTURE)),
+        )
         .layer(DefaultBodyLimit::max(BIGGEST))
         .layer(from_fn_with_state(astral.clone(), limit))
         .with_state(astral)
+}
+
+fn within(longest: Duration) -> TimeoutLayer {
+    TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, longest)
 }
 
 async fn health(State(astral): State<Arc<Astral>>) -> Result<&'static str, Problem> {

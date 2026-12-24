@@ -1,6 +1,7 @@
 //! How the commands talk to the `cup` that is on, without leaving this computer.
 
 use std::io::{Error, ErrorKind};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ const LONGEST: u64 = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(5);
 // Some answers come from Astral, which is given 10 seconds.
 const WAIT_FOR_ASTRAL: Duration = Duration::from_secs(15);
+// And pictures two minutes.
+const WAIT_FOR_PICTURE: Duration = Duration::from_secs(125);
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -34,6 +37,26 @@ pub enum Ask {
     View(String),
     Edit(Edit),
     Look(Look),
+    /// Puts a file on this computer on your profile.
+    Picture {
+        what: String,
+        file: PathBuf,
+    },
+    /// Fetches a friend's picture into a file on this computer.
+    See {
+        friend: String,
+        version: String,
+        to: PathBuf,
+    },
+}
+
+impl Ask {
+    fn wait(&self) -> Duration {
+        match self {
+            Self::Picture { .. } | Self::See { .. } => WAIT_FOR_PICTURE,
+            _ => WAIT_FOR_ASTRAL,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,6 +76,9 @@ pub enum Answer {
     Edited(Edited),
     /// None while Astral has no list of places.
     Found(Option<Vec<Found>>),
+    /// None while Astral has nowhere to keep pictures.
+    Picture(Option<Edited>),
+    Seen(bool),
     Trouble(String),
 }
 
@@ -63,7 +89,7 @@ pub async fn ask(home: &Home, ask: &Ask) -> Result<Option<Answer>> {
         Err(error) if nobody(&error) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    timeout(WAIT_FOR_ASTRAL, async {
+    timeout(ask.wait(), async {
         say(&talk, ask).await?;
         hear(&talk).await
     })

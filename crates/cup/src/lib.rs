@@ -14,6 +14,7 @@ mod local;
 mod name;
 mod off;
 mod on;
+mod pictures;
 mod places;
 mod profile;
 mod sign_in;

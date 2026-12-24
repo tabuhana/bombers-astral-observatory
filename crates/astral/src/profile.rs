@@ -20,6 +20,12 @@ use crate::store::{Session, Store};
 
 const MOST_GROUPS: i64 = 50;
 
+/// Whether ?2 may see a row of `profile`, once they're known to be friends.
+pub(crate) const SHOWN: &str = "(everyone OR EXISTS (
+    SELECT 1 FROM shown JOIN members ON members.in_group = shown.in_group
+    WHERE shown.person = profile.person AND shown.what = profile.what
+    AND members.friend = ?2))";
+
 pub async fn mine(
     State(astral): State<Arc<Astral>>,
     session: Session,
@@ -47,8 +53,13 @@ pub async fn edit(
         Edit::Live { number } => astral.places.numbered(number).await?,
         _ => None,
     };
+    let takes_off = matches!(edit, Edit::Clear { .. });
     let me = session.person.id;
-    Ok(Json(astral.store.edit(me, edit, place).await?))
+    let went = astral.store.edit(me, edit, place).await?;
+    if takes_off {
+        astral.pictures.tidy_soon();
+    }
+    Ok(Json(went))
 }
 
 impl Store {
@@ -94,13 +105,9 @@ impl Store {
             if !are_friends(&db, &friend, &me)? {
                 return Ok(None);
             }
-            let mut rows = db.prepare_cached(
-                "SELECT what, text, place FROM profile
-                 WHERE person = ?1 AND (everyone OR EXISTS (
-                     SELECT 1 FROM shown JOIN members ON members.in_group = shown.in_group
-                     WHERE shown.person = profile.person AND shown.what = profile.what
-                     AND members.friend = ?2))",
-            )?;
+            let mut rows = db.prepare_cached(&format!(
+                "SELECT what, text, place FROM profile WHERE person = ?1 AND {SHOWN}"
+            ))?;
             let mut rows = rows.query([&friend, &me])?;
             let mut things = Vec::new();
             while let Some(row) = rows.next()? {
@@ -175,7 +182,7 @@ fn change(turn: &Transaction, me: &str, edit: Edit, place: Option<Place>) -> Res
 }
 
 /// Who sees it stays as it was, when it was there already.
-fn fill(
+pub(crate) fn fill(
     turn: &Transaction,
     me: &str,
     what: &str,

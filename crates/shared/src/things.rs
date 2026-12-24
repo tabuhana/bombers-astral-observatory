@@ -12,6 +12,7 @@ pub struct Thing {
 
 #[derive(Debug, PartialEq)]
 enum Kind {
+    Picture,
     Words,
     Place,
     Zone,
@@ -19,6 +20,8 @@ enum Kind {
     Account,
 }
 
+pub const PICTURE: &str = "picture";
+pub const BANNER: &str = "banner";
 pub const ABOUT: &str = "about";
 pub const LOCATION: &str = "location";
 pub const TIMEZONE: &str = "timezone";
@@ -28,7 +31,9 @@ const LONGEST_WORDS: usize = 500;
 const LONGEST_ACCOUNT: usize = 100;
 
 /// In the order a profile shows them.
-pub const THINGS: [Thing; 16] = [
+pub const THINGS: [Thing; 18] = [
+    thing(PICTURE, "Picture", Kind::Picture),
+    thing(BANNER, "Banner", Kind::Picture),
     thing(ABOUT, "About", Kind::Words),
     thing(LOCATION, "Location", Kind::Place),
     thing(TIMEZONE, "Time zone", Kind::Zone),
@@ -58,7 +63,11 @@ impl Thing {
 
     /// Whether all friends see it until someone says otherwise.
     pub fn starts_shown(&self) -> bool {
-        self.kind == Kind::Words
+        matches!(self.kind, Kind::Words | Kind::Picture)
+    }
+
+    pub fn is_picture(&self) -> bool {
+        self.kind == Kind::Picture
     }
 
     /// What was typed as it will be kept, or what's wrong with it.
@@ -79,6 +88,7 @@ impl Thing {
             Kind::Zone => zone(text),
             Kind::Birthday => birthday(text),
             Kind::Place => Err("A location has to be a real place.".to_string()),
+            Kind::Picture => Err("A picture has to be a file.".to_string()),
         }
     }
 }
@@ -166,6 +176,7 @@ mod tests {
             ("steam", "@".to_string()),
             ("steam", "x".repeat(101)),
             (LOCATION, "Clock Town".to_string()),
+            (PICTURE, "01ABC.png".to_string()),
         ] {
             assert!(good(word, &bad).is_err(), "{word} {bad}");
         }

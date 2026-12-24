@@ -1,14 +1,17 @@
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
-use shared::{FRIENDS, PLACES, PROFILE, STATUS};
+use shared::{FRIENDS, PICTURES, PLACES, PROFILE, STATUS};
+use tokio::fs;
 use url::Url;
 
 use crate::local::{Answer, Ask};
 
 const WAIT: Duration = Duration::from_secs(10);
+const WAIT_FOR_PICTURE: Duration = Duration::from_secs(2 * 60);
 
 /// Asks Astral for what the commands want. Only the part that stays on has one.
 #[derive(Clone)]
@@ -18,6 +21,7 @@ pub struct Astral {
     status: Url,
     profile: Url,
     places: Url,
+    pictures: Url,
     key: String,
 }
 
@@ -29,6 +33,7 @@ impl Astral {
             status: address.join(STATUS)?,
             profile: address.join(PROFILE)?,
             places: address.join(PLACES)?,
+            pictures: address.join(PICTURES)?,
             key: key.to_string(),
         })
     }
@@ -49,11 +54,7 @@ impl Astral {
             }
             Ask::Mine => Answer::Mine(self.send(self.http.get(profile)).await?),
             Ask::View(friend) => {
-                let mut theirs = profile;
-                if let Ok(mut path) = theirs.path_segments_mut() {
-                    path.push(&friend);
-                }
-                let theirs = self.http.get(theirs);
+                let theirs = self.http.get(under(profile, &[&friend]));
                 Answer::Theirs(self.unless(StatusCode::NOT_FOUND, theirs).await?)
             }
             Ask::Look(look) => {
@@ -63,7 +64,37 @@ impl Astral {
             Ask::Edit(edit) => {
                 Answer::Edited(self.send(self.http.post(profile).json(&edit)).await?)
             }
+            Ask::Picture { what, file } => {
+                let bytes = fs::read(&file).await;
+                let bytes = bytes.with_context(|| format!("can't read {}", file.display()))?;
+                let picture = self
+                    .http
+                    .put(under(self.pictures.clone(), &[&what]))
+                    .timeout(WAIT_FOR_PICTURE)
+                    .body(bytes);
+                Answer::Picture(
+                    self.unless(StatusCode::SERVICE_UNAVAILABLE, picture)
+                        .await?,
+                )
+            }
+            Ask::See {
+                friend,
+                version,
+                to,
+            } => Answer::Seen(self.fetch(&[&friend, &version], &to).await?),
         })
+    }
+
+    /// False when it isn't there, or not now.
+    async fn fetch(&self, picture: &[&str], to: &Path) -> Result<bool> {
+        let picture = self.http.get(under(self.pictures.clone(), picture));
+        let answer = self.reach(picture.timeout(WAIT_FOR_PICTURE)).await?;
+        if !answer.status().is_success() {
+            return Ok(false);
+        }
+        let bytes = answer.bytes().await.context("Astral can't be reached")?;
+        fs::write(to, bytes).await?;
+        Ok(true)
     }
 
     /// None when Astral answers with `not`.
@@ -98,4 +129,11 @@ impl Astral {
         let answer = self.ask(asked).await?;
         answer.json().await.context("Astral said something odd")
     }
+}
+
+fn under(mut address: Url, parts: &[&str]) -> Url {
+    if let Ok(mut path) = address.path_segments_mut() {
+        path.extend(parts);
+    }
+    address
 }

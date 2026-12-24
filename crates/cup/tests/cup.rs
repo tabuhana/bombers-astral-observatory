@@ -11,6 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cup::{Act, Answer, Ask, Cup, Home, Keys, ask, my_page, page};
 use fake::Fake;
+use fake::bucket::DOT;
 use shared::{Status, Thing};
 use tempfile::TempDir;
 use tokio::runtime::Runtime;
@@ -244,12 +245,15 @@ async fn a_profile_and_who_sees_it() {
     assert_eq!(sees().await, page);
     let mine = my_page(&anju.cup.mine().await.unwrap());
     let page = "Anju\n  About: I run the inn\n    seen by: all\n  Birthday: March 14\n    \
-                seen by: close\n\nAdd more: location, spotify, instagram, snapchat, patreon, twitch, \
-                youtube, tiktok, x, reddit, github, steam, discord";
+                seen by: close\n\nAdd more: picture, banner, location, spotify, instagram, snapchat, \
+                patreon, twitch, youtube, tiktok, x, reddit, github, steam, discord";
     assert_eq!(mine, page);
     anju.cup.fill(thing("spotify"), "@anju").await.unwrap();
     let mine = my_page(&anju.cup.mine().await.unwrap());
-    assert!(mine.contains("Add more: location, instagram,"), "{mine}");
+    assert!(
+        mine.contains("Add more: picture, banner, location, instagram,"),
+        "{mine}"
+    );
     anju.cup.clear(thing("spotify")).await.unwrap();
     for all in ["all", "everyone"] {
         let said = anju.cup.share(thing("birthday"), &words(&[all])).await;
@@ -270,6 +274,58 @@ async fn a_profile_and_who_sees_it() {
     assert_eq!(sees().await, "Anju\n  Nothing here yet.");
     let told = kafei.cup.view("Sakon").await.unwrap_err().to_string();
     assert_eq!(told, "You have no friend called Sakon.");
+}
+
+#[tokio::test]
+async fn a_picture_and_a_friend_who_opens_it() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    let kafei = on_as(&fake, "8", "Kafei", &[""]).await;
+    let code = anju.cup.friends().await.unwrap().code;
+    kafei.cup.add(&code).await.unwrap();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+    let picture = Thing::called("picture").unwrap();
+    let file = anju.cup.home.folder.join("my picture.png");
+    let typed = file.to_string_lossy().to_string();
+
+    let told = anju.cup.fill(picture, &typed).await.unwrap_err();
+    assert!(told.to_string().starts_with("There's no picture at"));
+    std::fs::write(&file, "words").unwrap();
+    let told = anju.cup.fill(picture, &typed).await.unwrap_err();
+    assert!(told.to_string().contains("can't be opened"), "{told}");
+    let told = kafei.cup.see("anju", picture).await.unwrap_err();
+    assert_eq!(told.to_string(), "There's no picture on Anju's profile.");
+
+    std::fs::write(&file, DOT).unwrap();
+    let said = anju.cup.fill(picture, &typed).await.unwrap();
+    assert_eq!(said, "Picture: added\n  seen by: all");
+    let page = "Anju\n  Picture: type cup view Anju --picture";
+    assert_eq!(kafei.cup.view("anju").await.unwrap(), page);
+
+    let seen = || {
+        let folder = std::fs::read_dir(kafei.cup.home.folder.join("seen"));
+        let files = folder.into_iter().flatten();
+        files.map(|file| file.unwrap().path()).collect::<Vec<_>>()
+    };
+    let shown = kafei.shown.load(Ordering::SeqCst);
+    for _ in 0..2 {
+        let said = kafei.cup.see("anju", picture).await.unwrap();
+        assert_eq!(said, "Anju's picture is open.");
+        assert_eq!(seen().len(), 1);
+        assert!(std::fs::read(&seen()[0]).unwrap().starts_with(b"\x89PNG"));
+    }
+    assert_eq!(kafei.shown.load(Ordering::SeqCst), shown + 2);
+
+    fake.bucket.down.store(true, Ordering::SeqCst);
+    let told = anju.cup.fill(picture, &typed).await.unwrap_err();
+    assert!(told.to_string().starts_with("Astral can't take pictures"));
+    let told = kafei.cup.see("anju", picture).await.unwrap_err();
+    assert!(told.to_string().contains("can't be reached"), "{told}");
+
+    fake.bucket.down.store(false, Ordering::SeqCst);
+    kafei.cup.see("anju", picture).await.unwrap();
+    kafei.cup.act(Act::Remove, "Anju").await.unwrap();
+    assert!(seen().is_empty(), "kept a picture of someone removed");
 }
 
 #[tokio::test]

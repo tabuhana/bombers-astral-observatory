@@ -13,7 +13,8 @@ each piece against: `../docs/features/astral-lessons.md`.
 ```
 scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
 vps/                      how Astral runs there: the service, the nightly copy and sending it away,
-                          `astral-update`, `astral-away`, `astral-restore`
+                          `astral-update`, `astral-away`, `astral-restore`, and
+                          `astral-pictures`, which turns pictures on
 .github/workflows/        checks every push; what is on main is what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
 crates/astral/src/        a library, and `astral` over it
@@ -27,15 +28,19 @@ crates/astral/src/        a library, and `astral` over it
   connect.rs, online.rs   the open lines, and who is here
   friends.rs              asking, friends, blocks and status
   profile.rs              what people say about themselves, groups, and who sees what
+  pictures.rs             putting up a picture, who gets it, and deleting it for good
+  remake.rs               makes every picture again, without what else was in the file
+  bucket.rs               where pictures are kept, signed the way S3 wants
   places.rs, town_list.rs the towns of the world, fetched from GeoNames once a month
   store.rs, schema/       the one file everything is kept in, and each step to its format
-crates/astral/tests/      fake/ is a whole Astral with a pretend Discord
+crates/astral/tests/      fake/ is a whole Astral with a pretend Discord and a pretend bucket
 crates/cup/src/           a library, and `cup` over it
   on.rs, off.rs           the commands
   sign_in.rs, browser.rs  signing in, and the browser coming back
   friends.rs              the friends commands
   status.rs               what friends see
   profile.rs, groups.rs   your profile, a friend's, and who sees what
+  pictures.rs             putting one up, and opening a friend's
   places.rs, here.rs      picking a real place, or asking this computer, blurred
   name.rs                 asking someone new what they want to be called
   device.rs               what this computer is called, and what kind it is
@@ -66,9 +71,16 @@ crates/cup/tests/         the real `cup` with a real Astral
 - A friend code is the only way to find someone. Asking someone who blocked you looks
   like asking anyone, and being blocked looks like being removed.
 - Someone who picked offline has to look exactly like someone who isn't here.
-- Profile rows start hidden, except `about`. A profile that can't be seen answers like
-  one that isn't there. Nobody is ever told of a group.
+- Profile rows start hidden, except `about`, the picture and the banner. A profile that
+  can't be seen answers like one that isn't there. Nobody is ever told of a group.
 - Astral does the work and holds the data; `cup` stays small and does nothing offline.
+- A picture is a profile row like any other, holding its version; the file is in the
+  bucket as `<person>/<version>`. Every change is a new version. Astral asks the sharing
+  rule each time someone gets one, so nobody is ever sent to the bucket itself.
+- A file is in `leaving` before it's in the bucket and whenever it's off a profile, so
+  none stays behind. The triggers in `5.sql` see to the second.
+- Without `PICTURES_PLACE`, `PICTURES_ID` and `PICTURES_SECRET` there are no pictures, and
+  everything else works. The pictures bucket isn't the one the copies go to.
 - `places.db` isn't in the copies: it can always be fetched again.
 - The friends commands ask the `cup` that is on, and that one asks Astral.
 - The data's format changes by adding a file to `schema/`, never by editing one.

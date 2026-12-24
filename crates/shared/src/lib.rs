@@ -3,6 +3,7 @@
 mod device;
 mod friends;
 mod name;
+mod pictures;
 mod places;
 mod profile;
 mod secret;
@@ -14,12 +15,13 @@ use serde::{Deserialize, Serialize};
 pub use device::{Device, Kind};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use name::good_name;
+pub use pictures::{LARGEST_PICTURE, PICTURES, picture_type};
 pub use places::{Found, Look, PLACES, Place};
 pub use profile::{Edit, Edited, Filled, Group, Mine, PROFILE, Said, Shown, Theirs, good_group};
 use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
 pub use status::{STATUS, Status};
-pub use things::{ABOUT, BIRTHDAY, LOCATION, THINGS, TIMEZONE, Thing};
+pub use things::{ABOUT, BANNER, BIRTHDAY, LOCATION, PICTURE, THINGS, TIMEZONE, Thing};
 
 /// Where a browser goes to sign in, with `Start` in the address.
 pub const SIGN_IN: &str = "/sign-in";

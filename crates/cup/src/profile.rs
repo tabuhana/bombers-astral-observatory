@@ -2,7 +2,8 @@ use anyhow::{Result, bail};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use shared::{
-    BIRTHDAY, Edit, Edited, Filled, LOCATION, Mine, Said, Shown, THINGS, TIMEZONE, Theirs, Thing,
+    BANNER, BIRTHDAY, Edit, Edited, Filled, LOCATION, Mine, Other, PICTURE, Said, Shown, THINGS,
+    TIMEZONE, Theirs, Thing,
 };
 
 use crate::Cup;
@@ -25,9 +26,14 @@ impl Cup {
 
     /// A friend's profile, to read in a terminal.
     pub async fn view(&self, name: &str) -> Result<String> {
+        let (_, theirs) = self.theirs(name).await?;
+        Ok(their_page(&theirs))
+    }
+
+    pub(crate) async fn theirs(&self, name: &str) -> Result<(Other, Theirs)> {
         let friend = self.friend(name).await?;
-        match self.through(Ask::View(friend.id)).await? {
-            Answer::Theirs(Some(theirs)) => Ok(their_page(&theirs)),
+        match self.through(Ask::View(friend.id.clone())).await? {
+            Answer::Theirs(Some(theirs)) => Ok((friend, theirs)),
             Answer::Theirs(None) => bail!("You and {} aren't friends anymore.", friend.name),
             other => bail!("cup answered something odd: {other:?}"),
         }
@@ -37,6 +43,9 @@ impl Cup {
     pub async fn fill(&self, thing: &Thing, typed: &str) -> Result<String> {
         if thing.word == LOCATION {
             return self.live(typed).await;
+        }
+        if thing.is_picture() {
+            return self.hang(thing, typed).await;
         }
         let text = thing.good(typed).map_err(anyhow::Error::msg)?;
         let what = thing.word.to_string();
@@ -131,7 +140,14 @@ fn more(mine: &Mine) -> Vec<&'static str> {
 fn their_page(theirs: &Theirs) -> String {
     let mut page = format!("{}\n", theirs.name);
     for said in in_order(&theirs.things, |said| said) {
-        page += &format!("{}\n", inside(&line(said)));
+        let line = match Thing::called(&said.what) {
+            Some(thing) if thing.is_picture() => {
+                let (title, word) = (thing.title, thing.word);
+                format!("{title}: type cup view {} --{word}", theirs.name)
+            }
+            _ => line(said),
+        };
+        page += &format!("{}\n", inside(&line));
     }
     if theirs.things.is_empty() {
         page += "  Nothing here yet.\n";
@@ -166,6 +182,7 @@ fn inside(text: &str) -> String {
 
 fn shown_as(said: &Said) -> String {
     match said.what.as_str() {
+        PICTURE | BANNER => "added".to_string(),
         BIRTHDAY => birthday(&said.text).unwrap_or_else(|| said.text.clone()),
         TIMEZONE => match Timestamp::now().in_tz(&said.text) {
             Ok(there) => format!("{} ({} there now)", said.text, there.strftime("%-I:%M %p")),

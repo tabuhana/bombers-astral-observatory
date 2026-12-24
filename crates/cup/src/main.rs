@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand};
 use cup::{Act, Cup, Home, SystemKeys, here, my_page, page, stay};
-use shared::{Status, THINGS, Thing};
+use shared::{BANNER, PICTURE, Status, THINGS, Thing};
 
 #[derive(Parser)]
 #[command(version, about = "Connects this computer to your friends on Bombers")]
@@ -39,7 +39,8 @@ enum Command {
     Profile {
         #[arg(value_parser = thing())]
         what: Option<&'static Thing>,
-        /// What to say. For location, a town, or `here` for where this computer is
+        /// What to say. For location, a town, or `here` for where this computer is.
+        /// For a picture or banner, a file: PNG, JPEG, GIF or WebP
         #[arg(requires = "what")]
         say: Vec<String>,
         /// Take it off your profile
@@ -47,7 +48,16 @@ enum Command {
         clear: bool,
     },
     /// Look at a friend's profile
-    View(Name),
+    View {
+        #[arg(required = true)]
+        name: Vec<String>,
+        /// Open their picture
+        #[arg(long)]
+        picture: bool,
+        /// Open their banner
+        #[arg(long, conflicts_with = "picture")]
+        banner: bool,
+    },
     /// Pick who sees something on your profile: all, nobody, or your groups
     Share {
         #[arg(value_parser = thing())]
@@ -131,7 +141,19 @@ async fn run(command: Command) -> Result<()> {
             [] => cup.look(what).await?,
             _ => cup.fill(what, &say.join(" ")).await?,
         },
-        Command::View(who) => cup.view(&who.name.join(" ")).await?,
+        Command::View {
+            name,
+            picture,
+            banner,
+        } => {
+            let name = name.join(" ");
+            let what = [(picture, PICTURE), (banner, BANNER)];
+            let what = what.iter().find(|(asked, _)| *asked);
+            match what.and_then(|(_, word)| Thing::called(word)) {
+                Some(thing) => cup.see(&name, thing).await?,
+                None => cup.view(&name).await?,
+            }
+        }
         Command::Share { what, with } => cup.share(what, &with).await?,
         Command::Group { group: None, .. } => cup.groups().await?,
         Command::Group {

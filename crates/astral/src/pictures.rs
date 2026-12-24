@@ -1,0 +1,218 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use axum::Json;
+use axum::body::{Body, to_bytes};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::response::{IntoResponse, Response};
+use rusqlite::{TransactionBehavior, params};
+use shared::{Edited, LARGEST_PICTURE, PICTURE, Thing, picture_type};
+use tokio::sync::{Notify, Semaphore};
+use tokio::task::spawn_blocking;
+use tokio::time::timeout;
+use ulid::Ulid;
+
+use crate::app::Astral;
+use crate::bucket::Bucket;
+use crate::problem::Problem;
+use crate::profile::{SHOWN, fill};
+use crate::remake::remake;
+use crate::store::{Session, Store, now};
+
+const PICTURE_DOTS: u32 = 1024;
+const BANNER_DOTS: u32 = 2048;
+// Each can hold a whole picture in memory while it arrives.
+const ARRIVING: usize = 4;
+const TIDY_AGAIN: Duration = Duration::from_secs(60 * 60);
+// Far longer than putting one up can take.
+const NEVER_CAME: i64 = 60 * 60;
+// A version never changes, and only the person asking may keep it.
+const KEEP: &str = "private, max-age=31536000, immutable";
+
+pub struct Pictures {
+    pub bucket: Option<Bucket>,
+    arriving: Semaphore,
+    // A big photo takes a lot of memory for a moment.
+    making: Semaphore,
+    left: Notify,
+}
+
+impl Pictures {
+    pub fn new(bucket: Option<Bucket>) -> Self {
+        Self {
+            bucket,
+            arriving: Semaphore::new(ARRIVING),
+            making: Semaphore::new(1),
+            left: Notify::new(),
+        }
+    }
+
+    /// A picture just left a profile, so its file can go.
+    pub fn tidy_soon(&self) {
+        self.left.notify_one();
+    }
+}
+
+/// Puts a picture on someone's own profile. The body is the file itself.
+pub async fn put(
+    State(astral): State<Arc<Astral>>,
+    session: Session,
+    Path(what): Path<String>,
+    body: Body,
+) -> Result<Result<Json<Edited>, StatusCode>, Problem> {
+    let Some(thing) = Thing::called(&what).filter(|thing| thing.is_picture()) else {
+        return Ok(Err(StatusCode::NOT_FOUND));
+    };
+    let pictures = &astral.pictures;
+    let Some(bucket) = &pictures.bucket else {
+        return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
+    };
+    let given = {
+        let _turn = pictures.arriving.acquire().await?;
+        to_bytes(body, LARGEST_PICTURE as usize).await
+    };
+    let Ok(given) = given else {
+        return Ok(Err(StatusCode::PAYLOAD_TOO_LARGE));
+    };
+    let most = match thing.word {
+        PICTURE => PICTURE_DOTS,
+        _ => BANNER_DOTS,
+    };
+    let made = {
+        let _turn = pictures.making.acquire().await?;
+        spawn_blocking(move || remake(&given, most)).await?
+    };
+    let made = match made {
+        Ok(made) => made,
+        Err(why) => return Ok(Ok(Json(Edited::Wrong { why }))),
+    };
+
+    let me = session.person.id;
+    let version = format!("{}.{}", Ulid::generate(), made.ends);
+    let file = format!("{me}/{version}");
+    astral.store.arriving(file.clone()).await?;
+    if let Err(why) = bucket.put(&file, made.bytes).await {
+        eprintln!("problem: {why:#}");
+        return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
+    }
+    astral.store.hang(me, thing, version, file).await?;
+    pictures.tidy_soon();
+    Ok(Ok(Json(Edited::Done)))
+}
+
+/// Not there and not shown to whoever asks get the same answer.
+pub async fn get(
+    State(astral): State<Arc<Astral>>,
+    session: Session,
+    Path((person, version)): Path<(String, String)>,
+) -> Result<Response, Problem> {
+    let Some(kind) = picture_type(&version) else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
+    let file = format!("{person}/{version}");
+    let me = session.person.id;
+    if !astral.store.sees(me, person, version).await? {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    }
+    let Some(bucket) = &astral.pictures.bucket else {
+        return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    };
+    Ok(match bucket.get(&file).await {
+        Ok(Some(found)) => {
+            let headers = [
+                (CONTENT_TYPE, kind),
+                (CACHE_CONTROL, KEEP),
+                (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ];
+            (headers, Body::from_stream(found.bytes_stream())).into_response()
+        }
+        Ok(None) => StatusCode::NOT_FOUND.into_response(),
+        Err(why) => {
+            eprintln!("problem: {why:#}");
+            StatusCode::SERVICE_UNAVAILABLE.into_response()
+        }
+    })
+}
+
+/// Deletes the files of pictures that left, right away and again until it works.
+pub async fn keep_tidy(astral: Arc<Astral>) {
+    let Some(bucket) = &astral.pictures.bucket else {
+        return;
+    };
+    loop {
+        if let Err(why) = tidy(&astral.store, bucket).await {
+            eprintln!("problem: {why:#}");
+        }
+        let _ = timeout(TIDY_AGAIN, astral.pictures.left.notified()).await;
+    }
+}
+
+async fn tidy(store: &Store, bucket: &Bucket) -> Result<()> {
+    for file in store.leaving().await? {
+        bucket.delete(&file).await?;
+        store.gone(file).await?;
+    }
+    Ok(())
+}
+
+impl Store {
+    /// Written down before it's in the bucket, so one that never gets on a profile
+    /// is deleted too.
+    async fn arriving(&self, file: String) -> Result<()> {
+        self.with(move |db| {
+            let arriving = "INSERT INTO leaving (file, after) VALUES (?1, ?2)";
+            db.execute(arriving, params![file, now()? + NEVER_CAME])?;
+            Ok(())
+        })
+        .await
+    }
+
+    async fn hang(
+        &self,
+        me: String,
+        thing: &'static Thing,
+        version: String,
+        file: String,
+    ) -> Result<()> {
+        self.with(move |db| {
+            let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            turn.execute("DELETE FROM leaving WHERE file = ?1", [&file])?;
+            fill(&turn, &me, thing.word, &version, None, thing.starts_shown())?;
+            Ok(turn.commit()?)
+        })
+        .await
+    }
+
+    async fn sees(&self, me: String, person: String, version: String) -> Result<bool> {
+        self.with(move |db| {
+            let mut sees = db.prepare_cached(&format!(
+                "SELECT 1 FROM profile WHERE person = ?1 AND text = ?3
+                 AND what IN ('picture', 'banner') AND (?1 = ?2 OR (
+                     EXISTS (SELECT 1 FROM friends WHERE person = ?1 AND friend = ?2)
+                     AND {SHOWN}))"
+            ))?;
+            Ok(sees.exists([&person, &me, &version])?)
+        })
+        .await
+    }
+
+    async fn leaving(&self) -> Result<Vec<String>> {
+        self.with(|db| {
+            let mut rows = db.prepare_cached("SELECT file FROM leaving WHERE after <= ?1")?;
+            let files = rows.query_map([now()?], |row| row.get(0))?;
+            Ok(files.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    async fn gone(&self, file: String) -> Result<()> {
+        self.with(move |db| {
+            db.execute("DELETE FROM leaving WHERE file = ?1", [&file])?;
+            Ok(())
+        })
+        .await
+    }
+}

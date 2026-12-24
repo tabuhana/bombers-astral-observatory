@@ -55,7 +55,12 @@ impl Cup {
             .pick(act.on(friends), name, act.nobody(name.trim()))
             .await?;
         match self.change(act.change(who.id)).await? {
-            Changed::Done => Ok(act.said(&who.name)),
+            Changed::Done => {
+                if matches!(act, Act::Remove | Act::Block) {
+                    self.forget_seen()?;
+                }
+                Ok(act.said(&who.name))
+            }
             _ => bail!("{}", act.nobody(&who.name)),
         }
     }
