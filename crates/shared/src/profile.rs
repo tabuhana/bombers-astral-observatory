@@ -113,7 +113,7 @@ pub fn good_group(typed: &str) -> Result<String, String> {
         ));
     }
     // They already mean something when sharing.
-    if ["everyone", "nobody"].contains(&name.to_lowercase().as_str()) {
+    if ["all", "everyone", "nobody"].contains(&name.to_lowercase().as_str()) {
         return Err(format!("A group can't be called {name}."));
     }
     Ok(name.to_string())
@@ -126,7 +126,7 @@ mod tests {
     #[test]
     fn a_group_cant_be_everyone() {
         assert_eq!(good_group(" close ").unwrap(), "close");
-        for bad in ["", "Everyone", "nobody", "a\nb", &"x".repeat(33)] {
+        for bad in ["", "All", "Everyone", "nobody", "a\nb", &"x".repeat(33)] {
             assert!(good_group(bad).is_err(), "{bad:?}");
         }
     }

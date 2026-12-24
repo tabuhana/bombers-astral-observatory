@@ -73,12 +73,3 @@ fn line(group: &Group) -> String {
         _ => format!("{}: {}", group.name, friends.join(", ")),
     }
 }
-
-pub(crate) fn list<T: AsRef<str>>(all: &[T], last: &str) -> String {
-    let all: Vec<&str> = all.iter().map(AsRef::as_ref).collect();
-    match all[..] {
-        [] => String::new(),
-        [one] => one.to_string(),
-        [ref most @ .., end] => format!("{} {last} {end}", most.join(", ")),
-    }
-}

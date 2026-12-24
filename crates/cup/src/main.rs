@@ -33,6 +33,7 @@ enum Command {
     ///
     /// cup profile location Tokyo
     ///
+    /// Whoever runs Astral can see what you put here.
     /// Places come from GeoNames (geonames.org), CC BY 4.0.
     #[command(verbatim_doc_comment)]
     Profile {
@@ -47,7 +48,7 @@ enum Command {
     },
     /// Look at a friend's profile
     View(Name),
-    /// Pick who sees something on your profile: everyone, nobody, or your groups
+    /// Pick who sees something on your profile: all, nobody, or your groups
     Share {
         #[arg(value_parser = thing())]
         what: &'static Thing,

@@ -52,9 +52,7 @@ impl Cup {
             bail!("A profile has no location.");
         };
         let (location, timezone) = (self.look(location).await?, self.look(timezone).await?);
-        Ok(format!(
-            "{location}\n{timezone}\nWhoever runs Astral can see your town too."
-        ))
+        Ok(format!("{location}\n{timezone}"))
     }
 
     async fn pick_place(&self, found: &[Found]) -> Result<i64> {

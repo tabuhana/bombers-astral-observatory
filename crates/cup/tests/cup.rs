@@ -229,9 +229,9 @@ async fn a_profile_and_who_sees_it() {
         .fill(thing("about"), "I run the inn")
         .await
         .unwrap();
-    assert_eq!(said, "About: I run the inn\nSeen by all your friends.");
+    assert_eq!(said, "About: I run the inn\n  seen by: all");
     let said = anju.cup.fill(thing("birthday"), "03-14").await.unwrap();
-    assert!(said.starts_with("Birthday: March 14\nSeen by none of your friends."));
+    assert_eq!(said, "Birthday: March 14\n  seen by: nobody");
 
     let told = anju.cup.share(thing("birthday"), &words(&["close"])).await;
     let told = told.unwrap_err().to_string();
@@ -239,14 +239,19 @@ async fn a_profile_and_who_sees_it() {
     let said = anju.cup.join("close", &words(&["kafei"])).await.unwrap();
     assert_eq!(said, "close: Kafei");
     let said = anju.cup.share(thing("birthday"), &words(&["Close"])).await;
-    assert_eq!(said.unwrap(), "Birthday: March 14\nSeen by close.");
+    assert_eq!(said.unwrap(), "Birthday: March 14\n  seen by: close");
     let page = "Anju\n  About: I run the inn\n  Birthday: March 14";
     assert_eq!(sees().await, page);
     let mine = my_page(&anju.cup.mine().await.unwrap());
-    assert!(
-        mine.contains("  Birthday: March 14\n    seen by close\n"),
-        "{mine}"
-    );
+    let page = "Anju\n  About: I run the inn\n    seen by: all\n  Birthday: March 14\n    \
+                seen by: close\n\nAdd more: location, accounts like spotify";
+    assert_eq!(mine, page);
+    for all in ["all", "everyone"] {
+        let said = anju.cup.share(thing("birthday"), &words(&[all])).await;
+        assert_eq!(said.unwrap(), "Birthday: March 14\n  seen by: all");
+    }
+    let said = anju.cup.share(thing("birthday"), &words(&["close"])).await;
+    assert_eq!(said.unwrap(), "Birthday: March 14\n  seen by: close");
 
     let two = anju
         .cup
@@ -275,7 +280,7 @@ async fn a_location_is_a_real_place() {
     let said = lives("東京").await.unwrap();
     assert!(said.starts_with("Location: Tokyo, Japan\n"), "{said}");
     assert!(said.contains("Time zone: Asia/Tokyo ("), "{said}");
-    assert!(said.ends_with("Whoever runs Astral can see your town too."));
+    assert!(said.ends_with("there now)\n  seen by: nobody"), "{said}");
 
     let said = lives("Paris").await.unwrap();
     assert!(
