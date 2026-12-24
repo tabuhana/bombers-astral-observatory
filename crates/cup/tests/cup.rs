@@ -244,8 +244,13 @@ async fn a_profile_and_who_sees_it() {
     assert_eq!(sees().await, page);
     let mine = my_page(&anju.cup.mine().await.unwrap());
     let page = "Anju\n  About: I run the inn\n    seen by: all\n  Birthday: March 14\n    \
-                seen by: close\n\nAdd more: location, accounts like spotify";
+                seen by: close\n\nAdd more: location, spotify, instagram, snapchat, patreon, twitch, \
+                youtube, tiktok, x, reddit, github, steam, discord";
     assert_eq!(mine, page);
+    anju.cup.fill(thing("spotify"), "@anju").await.unwrap();
+    let mine = my_page(&anju.cup.mine().await.unwrap());
+    assert!(mine.contains("Add more: location, instagram,"), "{mine}");
+    anju.cup.clear(thing("spotify")).await.unwrap();
     for all in ["all", "everyone"] {
         let said = anju.cup.share(thing("birthday"), &words(&[all])).await;
         assert_eq!(said.unwrap(), "Birthday: March 14\n  seen by: all");

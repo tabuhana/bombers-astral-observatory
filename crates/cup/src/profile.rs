@@ -107,28 +107,25 @@ pub fn my_page(mine: &Mine) -> String {
     for filled in in_order(&mine.things, |filled| &filled.said) {
         page += &format!("{}\n", inside(&seen(filled)));
     }
+    let more = more(mine);
     if mine.things.is_empty() {
         page += "\nNothing on it yet. Try cup profile about, and a few words.\n";
-    } else if let Some(more) = more(mine) {
-        page += &format!("\nAdd more: {more}\n");
+    } else if !more.is_empty() {
+        page += &format!("\nAdd more: {}\n", more.join(", "));
     }
     page.trim_end().to_string()
 }
 
-/// What isn't there yet, with one account standing for all of them.
-fn more(mine: &Mine) -> Option<String> {
+/// What isn't there yet.
+fn more(mine: &Mine) -> Vec<&'static str> {
     let has = |word| mine.things.iter().any(|filled| filled.said.what == word);
-    let (accounts, others): (Vec<&Thing>, Vec<&Thing>) = THINGS
+    THINGS
         .iter()
-        .filter(|thing| !has(thing.word))
+        .map(|thing| thing.word)
+        .filter(|word| !has(*word))
         // A location brings its time zone.
-        .filter(|thing| thing.word != TIMEZONE || has(LOCATION))
-        .partition(|thing| thing.is_account());
-    let mut more: Vec<String> = others.iter().map(|thing| thing.word.to_string()).collect();
-    if let Some(account) = accounts.first() {
-        more.push(format!("accounts like {}", account.word));
-    }
-    (!more.is_empty()).then(|| more.join(", "))
+        .filter(|word| *word != TIMEZONE || has(LOCATION))
+        .collect()
 }
 
 fn their_page(theirs: &Theirs) -> String {

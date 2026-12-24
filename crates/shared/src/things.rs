@@ -61,10 +61,6 @@ impl Thing {
         self.kind == Kind::Words
     }
 
-    pub fn is_account(&self) -> bool {
-        self.kind == Kind::Account
-    }
-
     /// What was typed as it will be kept, or what's wrong with it.
     pub fn good(&self, typed: &str) -> Result<String, String> {
         let text = typed.trim();
