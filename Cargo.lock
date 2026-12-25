@@ -110,9 +110,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "bucket",
  "futures-util",
  "gif",
- "hmac",
  "image",
  "jiff",
  "reqwest",
@@ -426,6 +426,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bucket"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hmac",
+ "jiff",
+ "reqwest",
+ "sha2",
+ "url",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -696,6 +708,7 @@ dependencies = [
  "anyhow",
  "astral",
  "axum",
+ "bucket",
  "clap",
  "dirs",
  "futures-util",
@@ -1605,6 +1618,33 @@ name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
+name = "library"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "astral",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.23.1",
+ "bucket",
+ "clap",
+ "cup",
+ "futures-util",
+ "jiff",
+ "keyring",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shared",
+ "tempfile",
+ "tokio",
+ "url",
+ "windows-sys 0.61.2",
+ "zip",
+]
 
 [[package]]
 name = "libredox"
@@ -2523,6 +2563,7 @@ dependencies = [
 name = "shared"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.23.1",
  "getrandom 0.4.4",
  "jiff",
@@ -3001,6 +3042,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

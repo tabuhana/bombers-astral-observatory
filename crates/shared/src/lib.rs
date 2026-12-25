@@ -2,6 +2,7 @@
 
 mod device;
 mod friends;
+mod library;
 mod lobbies;
 mod name;
 mod outbox;
@@ -16,6 +17,10 @@ use serde::{Deserialize, Serialize};
 
 pub use device::{Device, Kind};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
+pub use library::{
+    FILES, LARGEST_LIST, LIBRARY, LIBRARY_KEY, LIST, List, Missing, Need, Sealed, Version,
+    good_file, good_thing, good_version, newer,
+};
 pub use lobbies::{
     End, Heard, Host, InLobby, Invite, Invited, LARGEST_KEPT, LARGEST_PLACE, LARGEST_SAID, Lobby,
     MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,

@@ -15,6 +15,8 @@ Environment=ASTRAL_ADDRESS=https://astral.hanascript.com
 EnvironmentFile=/etc/astral/discord.env
 # The pictures bucket and its key, once astral-pictures has made it.
 EnvironmentFile=-/etc/astral/pictures.env
+# The same for the library, once astral-library has made it. This key can only read.
+EnvironmentFile=-/etc/astral/library.env
 StateDirectory=astral
 StateDirectoryMode=0700
 Restart=always

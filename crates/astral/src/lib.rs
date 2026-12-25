@@ -1,10 +1,10 @@
 //! Astral: the server where Bombers people meet.
 
 mod app;
-mod bucket;
 mod connect;
 mod discord;
 mod friends;
+mod library;
 mod limit;
 mod lobbies;
 mod lobby;
@@ -24,7 +24,6 @@ mod store;
 mod town_list;
 
 pub use app::{Astral, Pace, serve};
-pub use bucket::Bucket;
 pub use discord::{Discord, Sites};
 pub use limit::Limit;
 pub use lobbies::keep_lobbies;

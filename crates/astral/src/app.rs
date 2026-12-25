@@ -8,14 +8,15 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
 use axum::serve::ListenerExt;
-use shared::{CLAIM, CONNECT, FRIENDS, PICTURES, PLACES, PROFILE, SIGN_IN, STATUS, Start};
+use bucket::Bucket;
+use shared::{CLAIM, CONNECT, FRIENDS, LIBRARY, PICTURES, PLACES, PROFILE, SIGN_IN, STATUS, Start};
 use tokio::net::TcpListener;
 use tower_http::timeout::TimeoutLayer;
 
-use crate::bucket::Bucket;
 use crate::connect::connect;
 use crate::discord::Discord;
 use crate::friends;
+use crate::library::{self, Library};
 use crate::limit::{Limit, limit};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
@@ -47,6 +48,7 @@ pub struct Astral {
     pub(crate) limit: Limit,
     pub(crate) places: Places,
     pub(crate) pictures: Pictures,
+    pub(crate) library: Library,
     pub(crate) lobbies: Lobbies,
     pub(crate) pace: Pace,
 }
@@ -62,6 +64,8 @@ pub struct Pace {
     /// How often the clock of the lobbies moves on.
     pub tick: Duration,
     pub waits: Waits,
+    /// How long the library's list is taken for the newest.
+    pub list: Duration,
     /// How often being on counts as using the key.
     pub using: Duration,
 }
@@ -79,6 +83,7 @@ impl Default for Pace {
                 seat: 2 * 60,
                 invite: 60 * 60,
             },
+            list: Duration::from_secs(60),
             using: Duration::from_secs(24 * 60 * 60),
         }
     }
@@ -89,6 +94,7 @@ impl Astral {
         Self {
             places,
             pictures: Pictures::new(None),
+            library: Library::new(None),
             lobbies: Lobbies::new(store.clone()),
             store,
             discord,
@@ -104,6 +110,12 @@ impl Astral {
     pub fn with_bucket(self, bucket: Option<Bucket>) -> Self {
         let pictures = Pictures::new(bucket);
         Self { pictures, ..self }
+    }
+
+    /// Without one there's no library.
+    pub fn with_library(self, bucket: Option<Bucket>) -> Self {
+        let library = Library::new(bucket);
+        Self { library, ..self }
     }
 
     pub fn with_pace(self, pace: Pace) -> Self {
@@ -138,6 +150,8 @@ fn routes(astral: Arc<Astral>) -> Router {
         .route(FRIENDS, get(friends::list).post(friends::change))
         .route(STATUS, post(friends::status))
         .route(PLACES, post(look))
+        .route(LIBRARY, get(library::list))
+        .route(&format!("{LIBRARY}/{{file}}"), get(library::file))
         .route(PROFILE, get(profile::mine).post(profile::edit))
         .route(&format!("{PROFILE}/{{friend}}"), get(profile::theirs))
         // An open line has already answered by the time this could cut it.

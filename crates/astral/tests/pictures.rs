@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use fake::Fake;
-use fake::bucket::DOT;
+use fake::buckets::DOT;
 use gif::{ColorOutput, DecodeOptions, Encoder, Frame, Repeat};
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
 use reqwest::{Client, Response, StatusCode};

@@ -13,7 +13,9 @@ async fn main() -> Result<()> {
     println!("Astral is listening on {}", door.local_addr()?);
     let places = Places::new(settings.data.clone(), Source::default());
     tokio::spawn(places.clone().keep_fresh());
-    let astral = Astral::new(store, places, settings.discord()?).with_bucket(settings.bucket()?);
+    let astral = Astral::new(store, places, settings.discord()?)
+        .with_bucket(settings.pictures()?)
+        .with_library(settings.library()?);
     let astral = Arc::new(astral);
     tokio::spawn(keep_tidy(astral.clone()));
     tokio::spawn(keep_lobbies(astral.clone()));

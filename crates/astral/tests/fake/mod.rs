@@ -1,7 +1,8 @@
 //! A whole Astral with a pretend Discord, on this computer, for one test.
 #![allow(dead_code, reason = "each program of tests uses its own part")]
 
-pub mod bucket;
+#[path = "bucket.rs"]
+pub mod buckets;
 pub mod towns;
 
 use std::collections::HashMap;
@@ -10,29 +11,38 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use astral::{
-    Astral, Bucket, Discord, Places, Sites, Source, Store, keep_lobbies, keep_tidy, serve,
-};
+use astral::{Astral, Discord, Places, Sites, Source, Store, keep_lobbies, keep_tidy, serve};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Redirect;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use bucket::FakeBucket;
+use bucket::Bucket;
+use buckets::FakeBucket;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 
 type Fields = HashMap<String, String>;
+/// The one for pictures and the one for the library.
+type Buckets = (Arc<FakeBucket>, Arc<FakeBucket>);
+
+pub fn reach(place: &str) -> Bucket {
+    let (id, secret) = ("bucket-id".to_string(), "bucket-secret".to_string());
+    Bucket::new(place.parse().unwrap(), id, secret).unwrap()
+}
 
 pub struct Fake {
     pub astral: Arc<Astral>,
     pub store: Store,
     pub places: Places,
+    /// Where the library is, for whoever puts something in it.
+    pub shelf: String,
     pub address: SocketAddr,
     pub discord: Arc<FakeDiscord>,
     pub bucket: Arc<FakeBucket>,
+    pub library: Arc<FakeBucket>,
     folder: Option<TempDir>,
     // Its own, so stopping it breaks every open line at once, like a real stop.
     runtime: Option<Runtime>,
@@ -59,13 +69,13 @@ impl Fake {
     pub async fn start_with(change: impl FnOnce(Astral) -> Astral) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let address = SocketAddr::from(([127, 0, 0, 1], 0));
-        Self::on(folder, address, Arc::default(), change).await
+        Self::on(folder, address, Buckets::default(), change).await
     }
 
     async fn on(
         folder: TempDir,
         address: SocketAddr,
-        bucket: Arc<FakeBucket>,
+        (bucket, library): Buckets,
         change: impl FnOnce(Astral) -> Astral,
     ) -> Self {
         let runtime = Runtime::new().unwrap();
@@ -81,12 +91,9 @@ impl Fake {
             )
         });
         let (door, discords, buckets) = doors.await.unwrap();
-        let place = format!("http://{}/pictures", buckets.local_addr().unwrap());
-        let kept = Bucket::new(
-            place.parse().unwrap(),
-            "bucket-id".into(),
-            "bucket-secret".into(),
-        );
+        let place = format!("http://{}", buckets.local_addr().unwrap());
+        let pictures = reach(&format!("{place}/pictures"));
+        let shelf = format!("{place}/library");
         let address = door.local_addr().unwrap();
         let site = format!("http://{}", discords.local_addr().unwrap());
         let source = Source {
@@ -102,11 +109,15 @@ impl Fake {
         let back = format!("http://{address}/sign-in/back");
         let asking = Discord::new("astral".into(), "secret".into(), back, sites).unwrap();
         let astral = Astral::new(store.clone(), places.clone(), asking);
-        let astral = Arc::new(change(astral.with_bucket(Some(kept.unwrap()))));
+        let astral = Arc::new(change(
+            astral
+                .with_bucket(Some(pictures))
+                .with_library(Some(reach(&shelf))),
+        ));
 
         runtime.spawn(keep_tidy(astral.clone()));
         runtime.spawn(keep_lobbies(astral.clone()));
-        let pages_of_bucket = bucket::pages(bucket.clone());
+        let pages_of_bucket = buckets::pages(bucket.clone(), library.clone());
         runtime.spawn(async move { axum::serve(buckets, pages_of_bucket).await });
         let pages = pages(discord.clone());
         runtime.spawn(async move { axum::serve(discords, pages).await });
@@ -118,6 +129,8 @@ impl Fake {
             address,
             discord,
             bucket,
+            library,
+            shelf,
             folder: Some(folder),
             runtime: Some(runtime),
         }
@@ -135,7 +148,7 @@ impl Fake {
         Stopped {
             folder: self.folder.take().unwrap(),
             address: self.address,
-            bucket: self.bucket.clone(),
+            buckets: (self.bucket.clone(), self.library.clone()),
         }
     }
 }
@@ -151,7 +164,7 @@ impl Drop for Fake {
 pub struct Stopped {
     folder: TempDir,
     address: SocketAddr,
-    bucket: Arc<FakeBucket>,
+    buckets: Buckets,
 }
 
 impl Stopped {
@@ -160,7 +173,7 @@ impl Stopped {
     }
 
     pub async fn start_with(self, change: impl FnOnce(Astral) -> Astral) -> Fake {
-        Fake::on(self.folder, self.address, self.bucket, change).await
+        Fake::on(self.folder, self.address, self.buckets, change).await
     }
 }
 

@@ -1,12 +1,13 @@
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand};
-use cup::{Act, Cup, Home, SystemKeys, here, my_page, page, stay};
-use shared::{BANNER, PICTURE, Status, THINGS, Thing};
+use cup::{Act, Cup, Get, Home, SystemKeys, get, here, my_page, page, stay};
+use shared::{BANNER, LIBRARY_KEY, PICTURE, Status, THINGS, Thing};
 
 #[derive(Parser)]
 #[command(version, about = "Connects this computer to your friends on Bombers")]
@@ -89,6 +90,21 @@ enum Command {
     Block(Name),
     /// Let someone ask you again
     Unblock(Name),
+    /// Fetches something from the library, for Bombers
+    ///
+    /// Works while cup is off. Says how it goes in lines of JSON.
+    #[command(hide = true)]
+    Get {
+        thing: String,
+        #[arg(long)]
+        into: PathBuf,
+        /// Which Bombers it's for
+        #[arg(long, default_value_t = u32::MAX, hide_default_value = true)]
+        bombers: u32,
+        /// Only say what the newest is
+        #[arg(long)]
+        check: bool,
+    },
     /// What `cup on` leaves running
     #[command(hide = true)]
     Stay,
@@ -102,13 +118,52 @@ struct Name {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match run(Args::parse().command).await {
-        Ok(()) => ExitCode::SUCCESS,
+    let went = match Args::parse().command {
+        Command::Get {
+            thing,
+            into,
+            bombers,
+            check,
+        } => {
+            let asked = Get {
+                thing,
+                into,
+                bombers,
+                check,
+            };
+            fetch(&asked).await
+        }
+        command => run(command).await.map(|()| true),
+    };
+    match went {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             eprintln!("{error:#}");
             ExitCode::FAILURE
         }
     }
+}
+
+async fn fetch(asked: &Get) -> Result<bool> {
+    let home = Home::find()?;
+    let tell = |told| {
+        let line = serde_json::to_string(&told).expect("only words and numbers");
+        // Nobody reads it any more, so nobody waits for the rest either.
+        if writeln!(std::io::stdout(), "{line}").is_err() {
+            std::process::exit(1);
+        }
+    };
+    Ok(get(&home, library_key().as_deref(), asked, &tell).await)
+}
+
+/// Only a `cup` made for trying things takes another key than the one built in.
+fn library_key() -> Option<String> {
+    let tried = match cfg!(debug_assertions) {
+        true => std::env::var("CUP_LIBRARY_KEY").ok(),
+        false => None,
+    };
+    tried.or(LIBRARY_KEY.map(String::from))
 }
 
 async fn run(command: Command) -> Result<()> {
@@ -169,6 +224,7 @@ async fn run(command: Command) -> Result<()> {
         Command::Block(who) => cup.act(Act::Block, &who.name.join(" ")).await?,
         Command::Unblock(who) => cup.act(Act::Unblock, &who.name.join(" ")).await?,
         Command::Stay => return stay(&cup.home).await,
+        Command::Get { .. } => unreachable!("fetched before"),
     };
     println!("{said}");
     Ok(())

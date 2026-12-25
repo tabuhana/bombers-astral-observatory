@@ -14,9 +14,10 @@ each piece against: `../docs/features/astral-lessons.md`.
 scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
 vps/                      how Astral runs there: the service, the nightly copy and sending it away,
                           `astral-update`, `astral-away`, `astral-restore`, and
-                          `astral-pictures`, which turns pictures on
+                          `astral-pictures` and `astral-library`, which take a bucket's key
 .github/workflows/        checks every push; what is on main is what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
+crates/bucket/            where files are kept, signed the way S3 wants
 crates/astral/src/        a library, and `astral` over it
   settings.rs             read from the environment, everything wrong said at once
   app.rs                  the routes, and what every request is held to
@@ -30,7 +31,7 @@ crates/astral/src/        a library, and `astral` over it
   profile.rs              what people say about themselves, groups, and who sees what
   pictures.rs             putting up a picture, who gets it, and deleting it for good
   remake.rs               makes every picture again, without what else was in the file
-  bucket.rs               where pictures are kept, signed the way S3 wants
+  library.rs              the list, and links to the files, for anyone who asks
   places.rs, town_list.rs the towns of the world, fetched from GeoNames once a month
   lobby.rs                the rules of one lobby: seats, hosts, invites. No lines, no disk
   room.rs                 the lines of the people in one, and what was said lately
@@ -53,9 +54,13 @@ crates/cup/src/           a library, and `cup` over it
   talks.rs                programs that play, and what brings them back after a drop
   astral.rs               what the part that stays on asks Astral for
   local.rs                how the commands talk to the part that stays on
+  get.rs, unpack.rs       fetching from the library. Needs no `cup` that is on
   keys.rs                 the computer's own password store
   home.rs                 its folder, Astral's address, and one `cup` at a time
-crates/cup/tests/         the real `cup` with a real Astral
+crates/cup/tests/         the real `cup` with a real Astral. `table.rs` is for trying a game
+                          against both: it's started by hand
+crates/library/           `library`, which puts things up from the user's PC, and tests
+                          of the whole way from one folder to another
 ```
 
 ## How it works
@@ -102,6 +107,17 @@ crates/cup/tests/         the real `cup` with a real Astral
 - Every new host has a higher number, and what an old one says as the host is dropped.
 - A change to a lobby is on disk before anyone hears of it.
 - While a match runs, whoever waits for the next one hears nothing of it.
+- The library is the same for everybody, so fetching from it needs no account, and says
+  nothing about who asks. Its list is sealed on the user's PC, `cup` has the half of the
+  key that checks it, and each file is named after its own hash. So Astral, which can only
+  read the bucket, could not slip anything in, nor hand out an older list.
+- What people upload themselves never goes in the library: its seal says that the user
+  put it there.
+- A game's `manifest.json` says what goes out (`ships`), and the oldest engine and Bombers
+  it works with. It gets the newest engine there is.
+- A version in the library never changes. `library back` takes back the newest, and
+  the one before it is the newest again.
+- What `cup get` says is agreed with Bombers: `../docs/features/what-lives-where.md`.
 - The data's format changes by adding a file to `schema/`, never by editing one.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
 - Its address is `https://astral.hanascript.com`, apart from today's server.

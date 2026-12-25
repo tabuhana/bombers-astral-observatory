@@ -16,6 +16,8 @@ const MOST_DOTS: u64 = 50_000_000;
 const MOST_MOVING_DOTS: u64 = 400_000_000;
 const MOST_MEMORY: u64 = 256 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 90;
+// Real ones are far smaller.
+const MOST_COLOURS: usize = 512 * 1024;
 
 const CANT_OPEN: &str = "That picture can't be opened. It has to be a PNG, JPEG, GIF or WebP.";
 const TOO_MANY_DOTS: &str = "That picture is too big. Make it smaller first.";
@@ -26,19 +28,24 @@ pub struct Made {
     pub ends: &'static str,
 }
 
-/// Fits it in a square of `most`, or says what's wrong with it.
-pub fn remake(given: &[u8], most: u32) -> Result<Made, String> {
+/// Fits it in a square of `most` and a file of `largest`, or says what's wrong with it.
+pub fn remake(given: &[u8], most: u32, largest: usize) -> Result<Made, String> {
     let reader = ImageReader::new(Cursor::new(given)).with_guessed_format();
     let reader = reader.map_err(|_| CANT_OPEN)?;
     match reader.format() {
-        Some(ImageFormat::Gif) => moving(given, most),
-        Some(ImageFormat::Jpeg) => still(reader, most, true),
-        Some(ImageFormat::Png | ImageFormat::WebP) => still(reader, most, false),
+        Some(ImageFormat::Gif) => moving(given, most, largest),
+        Some(ImageFormat::Jpeg) => still(reader, most, largest, true),
+        Some(ImageFormat::Png | ImageFormat::WebP) => still(reader, most, largest, false),
         _ => Err(CANT_OPEN.to_string()),
     }
 }
 
-fn still(mut reader: ImageReader<Cursor<&[u8]>>, most: u32, photo: bool) -> Result<Made, String> {
+fn still(
+    mut reader: ImageReader<Cursor<&[u8]>>,
+    mut most: u32,
+    largest: usize,
+    photo: bool,
+) -> Result<Made, String> {
     let mut limits = Limits::default();
     limits.max_alloc = Some(MOST_MEMORY);
     reader.limits(limits);
@@ -50,29 +57,41 @@ fn still(mut reader: ImageReader<Cursor<&[u8]>>, most: u32, photo: bool) -> Resu
     // How a phone was held, and what its colours mean, would be lost with the rest.
     let turned = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let colours = decoder.icc_profile().ok().flatten();
-    let colours = colours.filter(|colours| colours.get(16..20) == Some(b"RGB "));
+    let colours = colours
+        .filter(|colours| colours.len() <= MOST_COLOURS && colours.get(16..20) == Some(b"RGB "));
 
     let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| CANT_OPEN)?;
     if wide > most || high > most {
         picture = picture.resize(most, most, FilterType::Lanczos3);
     }
     picture.apply_orientation(turned);
-    let picture = match !photo && picture.color().has_alpha() {
+    let mut picture = match !photo && picture.color().has_alpha() {
         true => DynamicImage::from(picture.into_rgba8()),
         false => DynamicImage::from(picture.into_rgb8()),
     };
-    let mut bytes = Vec::new();
-    let made = match photo {
-        true => written(
-            JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY),
-            &picture,
-            colours,
-        ),
-        false => written(PngEncoder::new(&mut bytes), &picture, colours),
-    };
-    made.map_err(|_| CANT_OPEN)?;
     let ends = if photo { "jpg" } else { "png" };
-    Ok(Made { bytes, ends })
+    loop {
+        let mut bytes = Vec::new();
+        let colours = colours.clone();
+        let made = match photo {
+            true => written(
+                JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY),
+                &picture,
+                colours,
+            ),
+            false => written(PngEncoder::new(&mut bytes), &picture, colours),
+        };
+        made.map_err(|_| CANT_OPEN)?;
+        if bytes.len() <= largest {
+            return Ok(Made { bytes, ends });
+        }
+        // Fine detail hardly packs, so it can only be made smaller.
+        most = most.min(picture.width().max(picture.height())) * 3 / 4;
+        if most == 0 {
+            return Err(TOO_MANY_DOTS.to_string());
+        }
+        picture = picture.resize(most, most, FilterType::Lanczos3);
+    }
 }
 
 fn written(
@@ -88,7 +107,7 @@ fn written(
 }
 
 /// Every frame as it was, and nothing else that was in there.
-fn moving(given: &[u8], most: u32) -> Result<Made, String> {
+fn moving(given: &[u8], most: u32, largest: usize) -> Result<Made, String> {
     let mut options = DecodeOptions::new();
     options.set_color_output(ColorOutput::Indexed);
     // One byte a dot, and no frame is bigger than the whole may be.
@@ -119,5 +138,34 @@ fn moving(given: &[u8], most: u32) -> Result<Made, String> {
         return Err(CANT_OPEN.to_string());
     }
     drop(made);
+    if bytes.len() > largest {
+        return Err(TOO_MANY_DOTS.to_string());
+    }
     Ok(Made { bytes, ends: "gif" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::RgbaImage;
+
+    #[test]
+    fn one_that_hardly_packs_is_made_smaller() {
+        let mut last = 1u32;
+        let noise = RgbaImage::from_fn(96, 48, |_, _| {
+            last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgba(last.to_be_bytes())
+        });
+        let mut given = Vec::new();
+        let png = PngEncoder::new(&mut given);
+        DynamicImage::from(noise).write_with_encoder(png).unwrap();
+
+        let made = remake(&given, 1024, 20_000).unwrap();
+        assert_eq!(image::load_from_memory(&made.bytes).unwrap().width(), 96);
+        let made = remake(&given, 1024, 9_000).unwrap();
+        assert!(made.bytes.len() <= 9_000);
+        let small = image::load_from_memory(&made.bytes).unwrap();
+        assert_eq!(small.width(), small.height() * 2);
+        assert!(remake(&given, 1024, 10).is_err());
+    }
 }

@@ -1,0 +1,47 @@
+[package]
+name = "library"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bucket.workspace = true
+shared.workspace = true
+anyhow.workspace = true
+aws-lc-rs.workspace = true
+base64.workspace = true
+clap.workspace = true
+jiff = { workspace = true, features = ["serde"] }
+keyring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+url = { workspace = true, features = ["serde"] }
+zip.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+astral = { path = "../astral" }
+cup = { path = "../cup" }
+axum.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
+
+# Started by hand, to try what fetches from the library.
+[[test]]
+name = "shelf"
+harness = false
+test = false
+
+# The workspace's, except that `hidden.rs` asks Windows for one thing Rust can't.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

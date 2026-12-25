@@ -6,12 +6,12 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bucket.workspace = true
 shared.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 futures-util.workspace = true
 gif.workspace = true
-hmac.workspace = true
 image.workspace = true
 jiff.workspace = true
 reqwest.workspace = true

@@ -1,0 +1,505 @@
+//! From a folder on the user's PC to a folder on somebody else's.
+
+#[path = "../../astral/tests/fake/mod.rs"]
+mod fake;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use astral::Pace;
+use cup::{Get, Home, Not, Reason, Told, get};
+use fake::{Fake, reach};
+use library::{Did, Library, New, Seal};
+use shared::{FILES, LIST, Need, Sealed, new_secret};
+use tempfile::TempDir;
+
+const LEAD: &str = "Games Lead";
+
+async fn start() -> (Fake, Library) {
+    let fake = Fake::start_with(|astral| {
+        astral.with_pace(Pace {
+            list: Duration::ZERO,
+            ..Pace::default()
+        })
+    })
+    .await;
+    let library = Library {
+        bucket: reach(&fake.shelf),
+        seal: Seal::new(&new_secret().unwrap()).unwrap(),
+    };
+    (fake, library)
+}
+
+/// A folder with one file in it.
+fn folder(what: &str) -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("art")).unwrap();
+    fs::write(folder.path().join("art/what.txt"), what).unwrap();
+    folder
+}
+
+async fn put(
+    library: &Library,
+    (thing, version): (&str, &str),
+    what: &str,
+    bombers: u32,
+    needs: &[(&str, &str)],
+) -> anyhow::Result<String> {
+    let folder = folder(what);
+    let need = |(thing, version): &(&str, &str)| Need {
+        thing: thing.to_string(),
+        version: version.to_string(),
+    };
+    let new = New {
+        thing: thing.to_string(),
+        version: version.to_string(),
+        folder: folder.path().to_path_buf(),
+        bombers,
+        needs: needs.iter().map(need).collect(),
+        source: None,
+        ships: None,
+    };
+    library.add(new, LEAD, |_| {}).await
+}
+
+/// Someone's PC, which knows only the half of the key that's in `cup`.
+struct Computer {
+    folder: TempDir,
+    home: Home,
+    key: String,
+}
+
+impl Computer {
+    fn new(fake: &Fake, library: &Library) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let home = Home::new(folder.path().join("cup"), &fake.url("")).unwrap();
+        let key = library.seal.public();
+        Self { folder, home, key }
+    }
+
+    fn shelf(&self) -> PathBuf {
+        self.folder.path().join("library")
+    }
+
+    fn coming(&self) -> Vec<PathBuf> {
+        let coming = fs::read_dir(self.shelf().join(".coming"));
+        coming.map_or(Vec::new(), |all| {
+            all.map(|one| one.unwrap().path()).collect()
+        })
+    }
+
+    async fn asks(&self, thing: &str, bombers: u32, check: bool) -> Vec<Told> {
+        let told = Mutex::new(Vec::new());
+        let asked = Get {
+            thing: thing.to_string(),
+            into: self.shelf(),
+            bombers,
+            check,
+        };
+        let tell = |line| told.lock().unwrap().push(line);
+        let worked = get(&self.home, Some(&self.key), &asked, &tell).await;
+        let told = told.into_inner().unwrap();
+        assert_eq!(worked, !matches!(told.last(), Some(Told::Not(_))));
+        told
+    }
+
+    async fn gets(&self, thing: &str) -> Vec<Told> {
+        self.asks(thing, 21, false).await
+    }
+
+    async fn is_told(&self, thing: &str) -> Reason {
+        match self.gets(thing).await.pop() {
+            Some(Told::Not(Not { why, .. })) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// The thing, its version, what's in it, and whether it was checked.
+fn here(told: &[Told]) -> Vec<(String, String, String, bool)> {
+    let here = told.iter().filter_map(|line| match line {
+        Told::Here {
+            thing,
+            version,
+            folder,
+            checked,
+            ..
+        } => {
+            assert!(folder.is_absolute());
+            let what = fs::read_to_string(folder.join("art/what.txt")).unwrap();
+            Some((thing.clone(), version.clone(), what, *checked))
+        }
+        _ => None,
+    });
+    here.collect()
+}
+
+fn is(thing: &str, version: &str, what: &str, checked: bool) -> (String, String, String, bool) {
+    let [thing, version, what] = [thing, version, what].map(String::from);
+    (thing, version, what, checked)
+}
+
+fn file_of(fake: &Fake, number: usize) -> String {
+    let files = fake.library.names();
+    let mut files = files.into_iter().filter(|name| name.starts_with(FILES));
+    files.nth(number).unwrap()
+}
+
+fn spoil(fake: &Fake, name: &str, change: impl FnOnce(&mut Vec<u8>)) {
+    change(fake.library.files.lock().unwrap().get_mut(name).unwrap());
+}
+
+#[tokio::test]
+async fn a_game_comes_with_what_it_needs_and_only_once() {
+    let (fake, library) = start().await;
+    put(&library, ("fuse", "6.0.0"), "fuse", 20, &[])
+        .await
+        .unwrap();
+    let needs = [("fuse", "6.0.0")];
+    put(&library, ("game/chess", "2.0.0"), "chess", 20, &needs)
+        .await
+        .unwrap();
+    let computer = Computer::new(&fake, &library);
+
+    let told = computer.asks("game/chess", 21, true).await;
+    let [Told::Newest { size, version, .. }] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(version, "2.0.0");
+    let all = *size;
+
+    let told = computer.gets("game/chess").await;
+    let both = [
+        is("fuse", "6.0.0", "fuse", true),
+        is("game/chess", "2.0.0", "chess", true),
+    ];
+    assert_eq!(here(&told), both);
+    let getting = told.iter().filter_map(|line| match line {
+        Told::Getting {
+            done, size, room, ..
+        } => Some((*done, *size, *room > *size)),
+        _ => None,
+    });
+    let getting: Vec<_> = getting.collect();
+    assert_eq!(getting[0], (0, all, true));
+    assert_eq!(getting[getting.len() - 1], (all, all, true));
+    assert!(getting.is_sorted());
+    assert!(computer.coming().is_empty(), "something was left behind");
+    assert!(
+        computer
+            .shelf()
+            .join("game/chess/2.0.0/art/what.txt")
+            .is_file()
+    );
+
+    let told = computer.gets("game/chess").await;
+    assert_eq!((told.len(), here(&told)), (2, both.to_vec()));
+    assert_eq!(fake.library.linked.lock().unwrap().len(), 2);
+    let told = computer.asks("game/chess", 21, true).await;
+    assert!(matches!(told[..], [Told::Newest { size: 0, .. }]));
+
+    // A newer Fuse comes beside it, and the game gets that one from now on.
+    put(&library, ("fuse", "6.1.0"), "newer fuse", 20, &[])
+        .await
+        .unwrap();
+    let told = computer.gets("game/chess").await;
+    assert_eq!(here(&told)[0], is("fuse", "6.1.0", "newer fuse", true));
+    let Some(Told::Here { needs, .. }) = told.last() else {
+        panic!("{told:?}");
+    };
+    assert_eq!(needs[0].version, "6.1.0");
+    assert!(computer.shelf().join("fuse/6.0.0").is_dir());
+    assert_eq!(fake.library.linked.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn each_bombers_gets_the_newest_it_can_use() {
+    let (fake, library) = start().await;
+    let computer = Computer::new(&fake, &library);
+    assert_eq!(computer.is_told("fuse").await, Reason::NotThere);
+    put(&library, ("fuse", "6.0.0"), "old", 21, &[])
+        .await
+        .unwrap();
+    put(&library, ("fuse", "7.0.0"), "new", 22, &[])
+        .await
+        .unwrap();
+
+    let old = here(&computer.asks("fuse", 21, false).await);
+    let new = here(&computer.asks("fuse", 22, false).await);
+    assert_eq!(old, [is("fuse", "6.0.0", "old", true)]);
+    assert_eq!(new, [is("fuse", "7.0.0", "new", true)]);
+    let told = computer.asks("fuse", 20, false).await;
+    assert!(matches!(&told[..], [Told::Not(not)] if not.why == Reason::NewerBombers));
+    for nothing in ["game/go", "../fuse", "Fuse", ""] {
+        assert_eq!(computer.is_told(nothing).await, Reason::NotThere);
+    }
+
+    library.back("fuse", LEAD).await.unwrap();
+    let back = here(&computer.asks("fuse", 22, false).await);
+    assert_eq!(back, [is("fuse", "6.0.0", "old", true)]);
+    library.back("fuse", LEAD).await.unwrap();
+    assert_eq!(computer.is_told("fuse").await, Reason::NotThere);
+    assert!(library.back("fuse", LEAD).await.is_err());
+}
+
+#[tokio::test]
+async fn a_fetch_goes_on_from_where_it_was() {
+    let (fake, library) = start().await;
+    // What packs badly, so that there's something to break off in.
+    let noise: String = (0..2000).map(|_| new_secret().unwrap()).collect();
+    put(&library, ("fuse", "6.0.0"), &noise, 1, &[])
+        .await
+        .unwrap();
+    let computer = Computer::new(&fake, &library);
+    let name = file_of(&fake, 0);
+    let zip = fake.library.files.lock().unwrap()[&name].clone();
+
+    // `cup` was ended.
+    let coming = computer.shelf().join(".coming");
+    fs::create_dir_all(&coming).unwrap();
+    let hash = Path::new(&name).file_name().unwrap().to_str().unwrap();
+    fs::write(coming.join(format!("{hash}.part")), &zip[..10_000]).unwrap();
+    // And then the line breaks.
+    fake.library.breaks_after.store(20_000, Ordering::SeqCst);
+
+    let told = computer.gets("fuse").await;
+    assert_eq!(here(&told), [is("fuse", "6.0.0", &noise, true)]);
+    let first =
+        matches!(told[0], Told::Getting { done: 10_000, size, .. } if size == zip.len() as u64);
+    assert!(first, "{:?}", told[0]);
+    let linked = fake.library.linked.lock().unwrap().clone();
+    assert_eq!(linked[0], 10_000);
+    assert_eq!(linked[1], 30_000, "{linked:?}");
+    assert!(computer.coming().is_empty());
+}
+
+#[tokio::test]
+async fn two_at_once_fetch_it_once() {
+    let (fake, library) = start().await;
+    put(&library, ("fuse", "6.0.0"), "fuse", 1, &[])
+        .await
+        .unwrap();
+    for game in ["game/chess", "game/go"] {
+        let needs = [("fuse", "6.0.0")];
+        put(&library, (game, "1.0.0"), game, 1, &needs)
+            .await
+            .unwrap();
+    }
+    let computer = Computer::new(&fake, &library);
+    let (chess, go) = tokio::join!(computer.gets("game/chess"), computer.gets("game/go"));
+    assert_eq!(here(&chess).len(), 2);
+    assert_eq!(here(&go).len(), 2);
+    assert_eq!(fake.library.linked.lock().unwrap().len(), 3);
+    assert!(computer.coming().is_empty());
+}
+
+#[tokio::test]
+async fn nothing_that_was_changed_on_the_way_gets_in() {
+    let (fake, library) = start().await;
+    put(&library, ("fuse", "6.0.0"), "fuse", 1, &[])
+        .await
+        .unwrap();
+    let computer = Computer::new(&fake, &library);
+
+    let file = file_of(&fake, 0);
+    let good = fake.library.files.lock().unwrap()[&file].clone();
+    spoil(&fake, &file, |bytes| bytes[40] ^= 1);
+    assert_eq!(computer.is_told("fuse").await, Reason::Broken);
+    assert!(!computer.shelf().join("fuse").exists());
+    spoil(&fake, &file, |bytes| *bytes = good);
+
+    // A list someone else sealed, on a PC that never saw a good one.
+    let stranger = Seal::new(&new_secret().unwrap()).unwrap();
+    let list = fake.library.files.lock().unwrap()[LIST].clone();
+    let sealed: Sealed = serde_json::from_slice(&list).unwrap();
+    let forged = serde_json::to_vec(&stranger.seal(sealed.list)).unwrap();
+    spoil(&fake, LIST, |bytes| *bytes = forged);
+    let fresh = Computer::new(&fake, &library);
+    assert_eq!(fresh.is_told("fuse").await, Reason::Broken);
+    // Nor can anything be put up on top of it.
+    let up = put(&library, ("fuse", "7.0.0"), "new", 1, &[]).await;
+    assert!(up.unwrap_err().to_string().contains("this PC's key"));
+
+    spoil(&fake, LIST, |bytes| *bytes = list.clone());
+    assert_eq!(here(&computer.gets("fuse").await).len(), 1);
+
+    // An older list, well sealed, that hides what's newer.
+    put(&library, ("fuse", "7.0.0"), "new", 1, &[])
+        .await
+        .unwrap();
+    computer.gets("fuse").await;
+    spoil(&fake, LIST, |bytes| *bytes = list);
+    let still = here(&computer.gets("fuse").await);
+    assert_eq!(still, [is("fuse", "7.0.0", "new", false)]);
+}
+
+#[tokio::test]
+async fn without_astral_what_is_here_goes_on_working() {
+    let (fake, library) = start().await;
+    put(&library, ("fuse", "6.0.0"), "fuse", 1, &[])
+        .await
+        .unwrap();
+    put(&library, ("desk", "1.0.0"), "desk", 1, &[])
+        .await
+        .unwrap();
+    let computer = Computer::new(&fake, &library);
+    computer.gets("fuse").await;
+    put(&library, ("fuse", "6.1.0"), "newer", 1, &[])
+        .await
+        .unwrap();
+    computer.asks("fuse", 1, true).await;
+
+    let never = Computer::new(&fake, &library);
+    let _stopped = fake.stop();
+    let old = here(&computer.gets("fuse").await);
+    assert_eq!(old, [is("fuse", "6.0.0", "fuse", false)]);
+    assert_eq!(computer.is_told("desk").await, Reason::NoInternet);
+    assert_eq!(never.is_told("fuse").await, Reason::NoInternet);
+}
+
+#[tokio::test]
+async fn an_astral_that_never_answers_is_not_waited_for() {
+    let (fake, library) = start().await;
+    put(&library, ("fuse", "6.0.0"), "fuse", 1, &[])
+        .await
+        .unwrap();
+    let mut computer = Computer::new(&fake, &library);
+    computer.gets("fuse").await;
+
+    // It takes the call, and that's all.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", silent.local_addr().unwrap());
+    computer.home = Home::new(computer.home.folder.clone(), &address).unwrap();
+    let start = std::time::Instant::now();
+    let told = here(&computer.gets("fuse").await);
+    assert_eq!(told, [is("fuse", "6.0.0", "fuse", false)]);
+    assert!(start.elapsed() < Duration::from_secs(8));
+}
+
+#[tokio::test]
+async fn a_version_never_changes_once_its_up() {
+    let (fake, library) = start().await;
+    let up = put(&library, ("fuse", "6.0.0"), "fuse", 2, &[]).await;
+    assert_eq!(up.unwrap(), "fuse 6.0.0 is up.");
+    let again = put(&library, ("fuse", "6.0.0"), "fuse", 2, &[]).await;
+    assert_eq!(again.unwrap(), "fuse 6.0.0 is up already.");
+    for (thing, what, bombers, needs) in [
+        (("fuse", "6.0.0"), "other", 2, &[][..]),
+        (("Fuse", "6.0.0"), "fuse", 2, &[]),
+        (("fuse", "six"), "fuse", 2, &[]),
+        (("game/chess", "1.0.0"), "chess", 2, &[("fuse", "9.0.0")]),
+        (("game/chess", "1.0.0"), "chess", 1, &[("fuse", "6.0.0")]),
+        (("fuse", "5.0.0"), "older", 2, &[]),
+    ] {
+        let up = put(&library, thing, what, bombers, needs).await;
+        assert!(up.is_err(), "{thing:?}");
+    }
+    assert_eq!(fake.library.names().len(), 3, "something else went up");
+
+    put(&library, ("fuse", "6.0.1"), "fixed", 2, &[])
+        .await
+        .unwrap();
+    library.back("fuse", "Conductor").await.unwrap();
+    let list = library.list().await.unwrap();
+    assert_eq!((list.number, list.things["fuse"].len()), (3, 2));
+    let log = library.log().await.unwrap();
+    let log: Vec<_> = log
+        .iter()
+        .map(|entry| (entry.by.as_str(), entry.did, entry.version.as_str()))
+        .collect();
+    let expected = [
+        (LEAD, Did::PutUp, "6.0.0"),
+        (LEAD, Did::PutUp, "6.0.1"),
+        ("Conductor", Did::TookBack, "6.0.1"),
+    ];
+    assert_eq!(log, expected);
+}
+
+#[tokio::test]
+async fn nothing_is_taken_back_that_something_needs() {
+    let (_fake, library) = start().await;
+    for version in ["6.0.0", "6.1.0"] {
+        put(&library, ("fuse", version), version, 1, &[])
+            .await
+            .unwrap();
+    }
+    for (version, fuse) in [("1.0.0", "6.0.0"), ("2.0.0", "6.1.0")] {
+        put(
+            &library,
+            ("game/chess", version),
+            version,
+            1,
+            &[("fuse", fuse)],
+        )
+        .await
+        .unwrap();
+    }
+    let why = library.back("fuse", LEAD).await.unwrap_err().to_string();
+    assert!(why.starts_with("game/chess 2.0.0 can't"), "{why}");
+
+    library.back("game/chess", LEAD).await.unwrap();
+    library.back("fuse", LEAD).await.unwrap();
+}
+
+#[test]
+fn a_look_shows_all_and_sends_nothing() {
+    let folder = folder("lines");
+    let looks = |more: &[&str]| {
+        let library = std::process::Command::new(env!("CARGO_BIN_EXE_library"))
+            .arg("add")
+            .arg(folder.path())
+            .args(more)
+            .output()
+            .unwrap();
+        (
+            library.status.success(),
+            String::from_utf8(library.stdout).unwrap(),
+        )
+    };
+    let outlines = [
+        "--look",
+        "--thing",
+        "weather/outlines",
+        "--version",
+        "1.0.0",
+    ];
+    let (went, said) = looks(&outlines);
+    assert!(went);
+    let said: Vec<_> = said.lines().collect();
+    assert_eq!(said[0], "weather/outlines 1.0.0, for everybody:");
+    assert_eq!(said[1], "  art/what.txt  5 bytes");
+    assert_eq!(said[3], "Nothing was sent.");
+    assert!(!looks(&["--look"]).0);
+    // Without a look it has to say who.
+    assert!(!looks(&outlines[1..]).0);
+}
+
+#[tokio::test]
+async fn astral_hands_out_only_the_library() {
+    let (fake, library) = start().await;
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let asks = async |path: &str| http.get(fake.url(path)).send().await.unwrap();
+    assert_eq!(asks("/library").await.status(), 404);
+    put(&library, ("fuse", "6.0.0"), "fuse", 1, &[])
+        .await
+        .unwrap();
+    assert_eq!(asks("/library").await.status(), 200);
+
+    let sent = asks(&format!("/library/{}", "0f".repeat(32))).await;
+    assert_eq!(sent.status(), 307);
+    let link = sent.headers()["location"].to_str().unwrap();
+    assert!(link.starts_with(&fake.shelf) && !link.contains("bucket-secret"));
+    for odd in ["list.json", "log.json", "..%2Flog.json", "0F"] {
+        let sent = asks(&format!("/library/{odd}")).await;
+        assert_eq!(sent.status(), 404, "{odd}");
+    }
+    let without = Fake::start_with(|astral| astral.with_library(None)).await;
+    let none = http.get(without.url("/library")).send().await.unwrap();
+    assert_eq!(none.status(), 503);
+}

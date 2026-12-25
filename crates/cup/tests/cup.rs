@@ -1,114 +1,23 @@
 //! The real `cup`, with a real Astral and a pretend Discord.
 
+mod computer;
 #[path = "../../astral/tests/fake/mod.rs"]
 mod fake;
 
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use cup::{Act, Answer, Ask, Cup, Home, Keys, Program, ask, my_page, page};
+use computer::{Cable, Computer, Is, Memory};
+use cup::{Act, Cup, Home, Keys, Program, my_page, page};
 use fake::Fake;
-use fake::bucket::DOT;
+use fake::buckets::DOT;
 use shared::{End, Heard, Lobby, Make, Play, Say, Status, Thing, To, Why};
-use tempfile::TempDir;
-use tokio::net::{TcpListener, TcpStream};
-use tokio::runtime::Runtime;
-use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
 const NEW: &str = "Welcome to Bombers, Anju!";
 const BACK: &str = "Welcome back, Anju!";
-
-// The computer's own password store is left alone.
-#[derive(Default)]
-struct Memory(Mutex<Option<String>>);
-
-impl Keys for Memory {
-    fn load(&self) -> Result<Option<String>> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn save(&self, key: &str) -> Result<()> {
-        *self.0.lock().unwrap() = Some(key.to_string());
-        Ok(())
-    }
-}
-
-/// Someone's computer. Whatever happens in a test, no `cup` is left on.
-struct Computer {
-    cup: Arc<Cup>,
-    keys: Arc<Memory>,
-    shown: Arc<AtomicUsize>,
-    _folder: TempDir,
-}
-
-impl Computer {
-    /// Whoever is asked something here presses Enter.
-    fn new(astral: &str) -> Self {
-        Self::typing(astral, &[""])
-    }
-
-    fn typing(astral: &str, typed: &[&str]) -> Self {
-        let typed: Vec<_> = typed.iter().rev().map(|line| line.to_string()).collect();
-        let typed = Mutex::new(typed);
-        let folder = tempfile::tempdir().unwrap();
-        let home = folder.path().to_path_buf();
-        let keys = Arc::new(Memory::default());
-        let shown = Arc::new(AtomicUsize::default());
-        let count = shown.clone();
-        let cup = Cup {
-            home: Home::new(home, astral).unwrap(),
-            keys: keys.clone(),
-            program: env!("CARGO_BIN_EXE_cup").into(),
-            show: Box::new(move |page| {
-                count.fetch_add(1, Ordering::SeqCst);
-                tokio::spawn(reqwest::get(page.to_string()));
-            }),
-            ask: Arc::new(move |_| typed.lock().unwrap().pop().context("asked too often")),
-            here: Arc::new(|| Some((47.475, -122.21))),
-        };
-        Self {
-            cup: Arc::new(cup),
-            keys,
-            shown,
-            _folder: folder,
-        }
-    }
-
-    async fn on(&self) -> String {
-        self.cup.on().await.unwrap()
-    }
-
-    async fn off(&self) -> String {
-        self.cup.off().await.unwrap()
-    }
-
-    async fn is(&self) -> Option<Answer> {
-        ask(&self.cup.home, &Ask::Who).await.unwrap()
-    }
-
-    async fn until_connected(&self, wanted: bool) {
-        let is =
-            |answer| matches!(answer, Some(Answer::On { connected, .. }) if connected == wanted);
-        let wait = async {
-            while !is(self.is().await) {
-                sleep(Duration::from_millis(50)).await;
-            }
-        };
-        timeout(Duration::from_secs(20), wait).await.unwrap();
-    }
-}
-
-impl Drop for Computer {
-    fn drop(&mut self) {
-        let cup = self.cup.clone();
-        let off = move || Runtime::new().unwrap().block_on(cup.off());
-        let _ = std::thread::spawn(off).join();
-    }
-}
 
 #[tokio::test]
 async fn on_and_off() {
@@ -465,56 +374,6 @@ async fn without_astral_it_is_not_on() {
     assert_eq!(computer.is().await, None);
 }
 
-/// The cable between one computer and Astral.
-struct Cable {
-    address: String,
-    state: watch::Sender<Is>,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Is {
-    In,
-    /// Nothing passes and nobody is told, like a cable that's pulled or a PC asleep.
-    Pulled,
-    /// Every line over it breaks at once.
-    Cut,
-}
-
-impl Cable {
-    async fn to(fake: &Fake) -> Self {
-        let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = format!("http://{}", door.local_addr().unwrap());
-        let (state, is) = watch::channel(Is::In);
-        let astral = fake.address;
-        tokio::spawn(async move {
-            while let Ok((near, _)) = door.accept().await {
-                if *is.borrow() != Is::Cut
-                    && let Ok(far) = TcpStream::connect(astral).await
-                {
-                    tokio::spawn(carry(near, far, is.clone()));
-                }
-            }
-        });
-        Self { address, state }
-    }
-
-    fn is(&self, state: Is) {
-        self.state.send_replace(state);
-    }
-}
-
-async fn carry(mut near: TcpStream, mut far: TcpStream, mut is: watch::Receiver<Is>) {
-    loop {
-        let now = *is.borrow_and_update();
-        tokio::select! {
-            _ = tokio::io::copy_bidirectional(&mut near, &mut far), if now == Is::In => return,
-            changed = is.changed() => if changed.is_err() || *is.borrow() == Is::Cut {
-                return;
-            },
-        }
-    }
-}
-
 async fn heard<T>(program: &Program, wanted: impl Fn(Heard) -> Option<T>) -> T {
     let found = async {
         loop {
@@ -741,6 +600,24 @@ async fn closing_keeps_the_seat_and_only_leaving_gives_it_up() {
     timeout(Duration::from_secs(10), end).await.unwrap();
     let none = Program::open(&all.kafei.cup.home).await.unwrap();
     assert!(none.is_none(), "a program turned cup on");
+}
+
+/// The rest of fetching is tested with the library, in `../../library/tests`.
+#[test]
+fn fetching_says_why_not_in_one_line() {
+    let folder = tempfile::tempdir().unwrap();
+    let went = Command::new(env!("CARGO_BIN_EXE_cup"))
+        .args(["get", "fuse", "--bombers", "21", "--into"])
+        .arg(folder.path().join("library"))
+        .env("CUP_HOME", folder.path().join("cup"))
+        .env("CUP_ASTRAL", "http://127.0.0.1:9")
+        .output()
+        .unwrap();
+    assert_eq!(went.status.code(), Some(1));
+    assert!(went.stderr.is_empty());
+    let said = String::from_utf8(went.stdout).unwrap();
+    assert_eq!(said.lines().count(), 1);
+    assert!(said.starts_with(r#"{"now":"not","why":""#), "{said}");
 }
 
 /// Bombers Notebook will read what `cup on` prints, so its end has to come.

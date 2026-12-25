@@ -1,12 +1,17 @@
 use std::path::PathBuf;
 
 use anyhow::{Result, bail};
+use bucket::Bucket;
 use url::Url;
 
-use crate::{Bucket, Discord, Sites};
+use crate::{Discord, Sites};
 
 const BACK: &str = "/sign-in/back";
-const BUCKET: [&str; 3] = ["PICTURES_PLACE", "PICTURES_ID", "PICTURES_SECRET"];
+const PICTURES: [&str; 3] = ["PICTURES_PLACE", "PICTURES_ID", "PICTURES_SECRET"];
+const LIBRARY: [&str; 3] = ["LIBRARY_PLACE", "LIBRARY_ID", "LIBRARY_SECRET"];
+
+/// Its address with its name at the end, the key's id, and the key.
+type Kept = (Url, String, String);
 
 pub struct Settings {
     pub port: u16,
@@ -15,8 +20,8 @@ pub struct Settings {
     address: Url,
     discord_id: String,
     discord_secret: String,
-    /// Its address with its name at the end, the key's id, and the key.
-    bucket: Option<(Url, String, String)>,
+    pictures: Option<Kept>,
+    library: Option<Kept>,
 }
 
 impl Settings {
@@ -50,27 +55,8 @@ impl Settings {
             ));
         }
 
-        let bucket = BUCKET.map(|name| get(name).filter(|value| !value.trim().is_empty()));
-        let bucket = match bucket {
-            [None, None, None] => None,
-            [Some(place), Some(id), Some(secret)] => {
-                let parsed = Url::parse(&place)
-                    .ok()
-                    .filter(|place| place.scheme() == "https" && place.path().len() > 1);
-                if parsed.is_none() {
-                    wrong.push(format!(
-                        "PICTURES_PLACE is {place}; it should be https, with the bucket at the end"
-                    ));
-                }
-                parsed.map(|place| (place, id, secret))
-            }
-            some => {
-                for (name, _) in BUCKET.iter().zip(&some).filter(|(_, set)| set.is_none()) {
-                    wrong.push(format!("{name} is not set"));
-                }
-                None
-            }
-        };
+        let pictures = kept(PICTURES, &get, &mut wrong);
+        let library = kept(LIBRARY, &get, &mut wrong);
 
         match (parsed_port, parsed_address) {
             (Some(port), Some(address)) if wrong.is_empty() => Ok(Self {
@@ -79,7 +65,8 @@ impl Settings {
                 address,
                 discord_id,
                 discord_secret,
-                bucket,
+                pictures,
+                library,
             }),
             _ => bail!("Astral can't start:\n  {}", wrong.join("\n  ")),
         }
@@ -95,11 +82,49 @@ impl Settings {
     }
 
     /// Where pictures are kept, once there is one.
-    pub fn bucket(&self) -> Result<Option<Bucket>> {
-        let bucket = self.bucket.clone();
-        bucket
-            .map(|(place, id, secret)| Bucket::new(place, id, secret))
-            .transpose()
+    pub fn pictures(&self) -> Result<Option<Bucket>> {
+        open(&self.pictures)
+    }
+
+    /// Where the library is, once there is one.
+    pub fn library(&self) -> Result<Option<Bucket>> {
+        open(&self.library)
+    }
+}
+
+fn open(kept: &Option<Kept>) -> Result<Option<Bucket>> {
+    let bucket = kept.clone();
+    bucket
+        .map(|(place, id, secret)| Bucket::new(place, id, secret))
+        .transpose()
+}
+
+/// All three of a bucket's settings, or none of them.
+fn kept(
+    names: [&str; 3],
+    get: impl Fn(&str) -> Option<String>,
+    wrong: &mut Vec<String>,
+) -> Option<Kept> {
+    match names.map(|name| get(name).filter(|value| !value.trim().is_empty())) {
+        [None, None, None] => None,
+        [Some(place), Some(id), Some(secret)] => {
+            let parsed = Url::parse(&place)
+                .ok()
+                .filter(|place| place.scheme() == "https" && place.path().len() > 1);
+            if parsed.is_none() {
+                wrong.push(format!(
+                    "{} is {place}; it should be https, with the bucket at the end",
+                    names[0]
+                ));
+            }
+            parsed.map(|place| (place, id, secret))
+        }
+        some => {
+            for (name, _) in names.iter().zip(&some).filter(|(_, set)| set.is_none()) {
+                wrong.push(format!("{name} is not set"));
+            }
+            None
+        }
     }
 }
 
@@ -125,7 +150,8 @@ mod tests {
 
         assert_eq!(settings.port, 4000);
         assert_eq!(settings.data, PathBuf::from("/home/astral/data"));
-        assert!(settings.bucket().unwrap().is_none());
+        assert!(settings.pictures().unwrap().is_none());
+        assert!(settings.library().unwrap().is_none());
     }
 
     #[test]
@@ -141,7 +167,8 @@ mod tests {
         let place = Some("https://bucket.example.com/pictures");
 
         let settings = with(place, Some("s")).unwrap();
-        assert!(settings.bucket().unwrap().is_some());
+        assert!(settings.pictures().unwrap().is_some());
+        assert!(settings.library().unwrap().is_none());
         for (place, secret, wrong) in [
             (None, Some("s"), "PICTURES_PLACE"),
             (place, Some(" "), "PICTURES_SECRET"),

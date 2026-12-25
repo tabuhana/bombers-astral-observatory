@@ -8,6 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::response::{IntoResponse, Response};
+use bucket::Bucket;
 use rusqlite::{TransactionBehavior, params};
 use shared::{Edited, LARGEST_PICTURE, PICTURE, Thing, picture_type};
 use tokio::sync::{Notify, Semaphore};
@@ -16,7 +17,6 @@ use tokio::time::timeout;
 use ulid::Ulid;
 
 use crate::app::Astral;
-use crate::bucket::Bucket;
 use crate::problem::Problem;
 use crate::profile::{SHOWN, fill};
 use crate::remake::remake;
@@ -83,7 +83,7 @@ pub async fn put(
     };
     let made = {
         let _turn = pictures.making.acquire().await?;
-        spawn_blocking(move || remake(&given, most)).await?
+        spawn_blocking(move || remake(&given, most, LARGEST_PICTURE as usize)).await?
     };
     let made = match made {
         Ok(made) => made,
