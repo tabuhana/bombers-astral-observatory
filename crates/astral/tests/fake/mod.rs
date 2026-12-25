@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use astral::{Astral, Bucket, Discord, Places, Sites, Source, Store, keep_tidy, routes};
+use astral::{
+    Astral, Bucket, Discord, Places, Sites, Source, Store, keep_lobbies, keep_tidy, serve,
+};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Redirect;
@@ -103,12 +105,12 @@ impl Fake {
         let astral = Arc::new(change(astral.with_bucket(Some(kept.unwrap()))));
 
         runtime.spawn(keep_tidy(astral.clone()));
+        runtime.spawn(keep_lobbies(astral.clone()));
         let pages_of_bucket = bucket::pages(bucket.clone());
         runtime.spawn(async move { axum::serve(buckets, pages_of_bucket).await });
         let pages = pages(discord.clone());
         runtime.spawn(async move { axum::serve(discords, pages).await });
-        let app = routes(astral.clone()).into_make_service_with_connect_info::<SocketAddr>();
-        runtime.spawn(async move { axum::serve(door, app).await });
+        runtime.spawn(serve(door, astral.clone()));
         Self {
             astral,
             store,
@@ -154,7 +156,11 @@ pub struct Stopped {
 
 impl Stopped {
     pub async fn start(self) -> Fake {
-        Fake::on(self.folder, self.address, self.bucket, |astral| astral).await
+        self.start_with(|astral| astral).await
+    }
+
+    pub async fn start_with(self, change: impl FnOnce(Astral) -> Astral) -> Fake {
+        Fake::on(self.folder, self.address, self.bucket, change).await
     }
 }
 

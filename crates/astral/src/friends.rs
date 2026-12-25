@@ -42,7 +42,18 @@ pub async fn change(
     session: Session,
     Json(change): Json<Change>,
 ) -> Result<Json<Changed>, Problem> {
-    Ok(Json(astral.store.change(session.person.id, change).await?))
+    let me = session.person.id;
+    let other = match &change {
+        Change::Remove { id } | Change::Block { id } | Change::Unblock { id } => Some(id.clone()),
+        _ => None,
+    };
+    let went = astral.store.change(me.clone(), change).await?;
+    // It can change which lobbies they're asked to.
+    if let Some(other) = other {
+        astral.lobbies.yours(&me).await?;
+        astral.lobbies.yours(&other).await?;
+    }
+    Ok(Json(went))
 }
 
 impl Store {
@@ -209,7 +220,7 @@ fn asks(db: &Connection, asker: &str, asked: &str) -> Result<bool> {
     Ok(db.prepare_cached(request)?.exists([asker, asked])?)
 }
 
-fn blocks(db: &Connection, person: &str, blocked: &str) -> Result<bool> {
+pub(crate) fn blocks(db: &Connection, person: &str, blocked: &str) -> Result<bool> {
     let block = "SELECT 1 FROM blocks WHERE person = ?1 AND blocked = ?2";
     Ok(db.prepare_cached(block)?.exists([person, blocked])?)
 }

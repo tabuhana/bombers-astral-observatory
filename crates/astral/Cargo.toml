@@ -9,6 +9,7 @@ publish.workspace = true
 shared.workspace = true
 anyhow.workspace = true
 axum.workspace = true
+futures-util.workspace = true
 gif.workspace = true
 hmac.workspace = true
 image.workspace = true
@@ -27,7 +28,6 @@ zip.workspace = true
 
 [dev-dependencies]
 reqwest-websocket.workspace = true
-futures-util.workspace = true
 tempfile.workspace = true
 
 [lints]

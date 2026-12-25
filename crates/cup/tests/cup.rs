@@ -9,12 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use cup::{Act, Answer, Ask, Cup, Home, Keys, ask, my_page, page};
+use cup::{Act, Answer, Ask, Cup, Home, Keys, Program, ask, my_page, page};
 use fake::Fake;
 use fake::bucket::DOT;
-use shared::{Status, Thing};
+use shared::{End, Heard, Lobby, Make, Play, Say, Status, Thing, To, Why};
 use tempfile::TempDir;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
+use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 
 const NEW: &str = "Welcome to Bombers, Anju!";
@@ -461,6 +463,284 @@ async fn without_astral_it_is_not_on() {
     let told = computer.cup.on().await.unwrap_err().to_string();
     assert!(told.contains("Astral can't be reached"), "{told}");
     assert_eq!(computer.is().await, None);
+}
+
+/// The cable between one computer and Astral.
+struct Cable {
+    address: String,
+    state: watch::Sender<Is>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Is {
+    In,
+    /// Nothing passes and nobody is told, like a cable that's pulled or a PC asleep.
+    Pulled,
+    /// Every line over it breaks at once.
+    Cut,
+}
+
+impl Cable {
+    async fn to(fake: &Fake) -> Self {
+        let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", door.local_addr().unwrap());
+        let (state, is) = watch::channel(Is::In);
+        let astral = fake.address;
+        tokio::spawn(async move {
+            while let Ok((near, _)) = door.accept().await {
+                if *is.borrow() != Is::Cut
+                    && let Ok(far) = TcpStream::connect(astral).await
+                {
+                    tokio::spawn(carry(near, far, is.clone()));
+                }
+            }
+        });
+        Self { address, state }
+    }
+
+    fn is(&self, state: Is) {
+        self.state.send_replace(state);
+    }
+}
+
+async fn carry(mut near: TcpStream, mut far: TcpStream, mut is: watch::Receiver<Is>) {
+    loop {
+        let now = *is.borrow_and_update();
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut near, &mut far), if now == Is::In => return,
+            changed = is.changed() => if changed.is_err() || *is.borrow() == Is::Cut {
+                return;
+            },
+        }
+    }
+}
+
+async fn heard<T>(program: &Program, wanted: impl Fn(Heard) -> Option<T>) -> T {
+    let found = async {
+        loop {
+            let heard = program.hear().await.unwrap().expect("cup went off");
+            if let Some(found) = wanted(heard) {
+                return found;
+            }
+        }
+    };
+    let found = timeout(Duration::from_secs(30), found).await;
+    found.expect("never heard it")
+}
+
+async fn lobby(program: &Program, wanted: impl Fn(&Lobby) -> bool) -> Lobby {
+    let found = |heard| match heard {
+        Heard::Lobby(lobby) if wanted(&lobby) => Some(lobby),
+        _ => None,
+    };
+    heard(program, found).await
+}
+
+async fn said(program: &Program) -> String {
+    let found = |heard| match heard {
+        Heard::Said { what, .. } => Some(what),
+        _ => None,
+    };
+    heard(program, found).await
+}
+
+async fn line_is(program: &Program, wanted: bool) {
+    let found = |heard| match heard {
+        Heard::Line { connected } if connected == wanted => Some(()),
+        _ => None,
+    };
+    heard(program, found).await
+}
+
+fn say(what: &str) -> Play {
+    let what = what.to_string();
+    let (to, host) = (To::All, None);
+    Play::Say(Say { to, host, what })
+}
+
+async fn opens(computer: &Computer) -> Program {
+    let program = Program::open(&computer.cup.home).await.unwrap();
+    program.expect("cup is off")
+}
+
+/// Anju and Kafei are friends, each with a program in the same lobby of three.
+struct Playing {
+    anju: Computer,
+    kafei: Computer,
+    cable: Cable,
+    hosts: Program,
+    plays: Program,
+    lobby: Lobby,
+}
+
+async fn playing(fake: &Fake) -> Playing {
+    let cable = Cable::to(fake).await;
+    let anju = on_as(fake, "7", "Anju", &[""]).await;
+    *fake.discord.who.lock().unwrap() = Some(("8".to_string(), "Kafei".to_string()));
+    let kafei = Computer::new(&cable.address);
+    kafei.on().await;
+    let code = anju.cup.friends().await.unwrap().code;
+    kafei.cup.add(&code).await.unwrap();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+
+    let (hosts, plays) = (opens(&anju).await, opens(&kafei).await);
+    let make = Make {
+        game: "connect-four".to_string(),
+        version: "6.0.0".to_string(),
+        seats: 3,
+        waits: 60,
+        moves: true,
+    };
+    hosts.say(&Play::Make(make)).await.unwrap();
+    let made = lobby(&hosts, |_| true).await;
+    let friend = anju.cup.friends().await.unwrap().online[0].id.clone();
+    hosts.say(&Play::Invite { friend }).await.unwrap();
+    plays.say(&Play::Watch).await.unwrap();
+    let invite = |heard| match heard {
+        Heard::Yours { invites, .. } => invites.into_iter().next(),
+        _ => None,
+    };
+    let invite = heard(&plays, invite).await;
+    assert_eq!((&invite.lobby, invite.name.as_str()), (&made.id, "Anju"));
+    let join = Play::Join {
+        lobby: invite.lobby,
+        game: invite.game,
+        version: invite.version,
+    };
+    plays.say(&join).await.unwrap();
+    lobby(&plays, |lobby| lobby.people.len() == 2).await;
+    let lobby = lobby(&hosts, |lobby| lobby.people.len() == 2).await;
+    Playing {
+        anju,
+        kafei,
+        cable,
+        hosts,
+        plays,
+        lobby,
+    }
+}
+
+#[tokio::test]
+async fn a_program_plays_on_after_its_line_breaks() {
+    let fake = Fake::start().await;
+    let all = playing(&fake).await;
+    all.plays.say(&say("one")).await.unwrap();
+    assert_eq!(said(&all.hosts).await, "one");
+
+    all.cable.is(Is::Cut);
+    line_is(&all.plays, false).await;
+    lobby(&all.hosts, |lobby| !lobby.people[1].here).await;
+    for what in ["two", "three"] {
+        all.plays.say(&say(what)).await.unwrap();
+        all.hosts.say(&say(&format!("host {what}"))).await.unwrap();
+    }
+    let running = Play::Running { host: 1, on: true };
+    all.plays.say(&running).await.unwrap();
+    let no = |heard| match heard {
+        Heard::No { to, why } => Some((to, why)),
+        _ => None,
+    };
+    let no = heard(&all.plays, no).await;
+    assert_eq!(no, ("running".to_string(), Why::NotConnected));
+
+    all.cable.is(Is::In);
+    line_is(&all.plays, true).await;
+    all.plays.say(&say("four")).await.unwrap();
+    for what in ["two", "three"] {
+        assert_eq!(said(&all.plays).await, format!("host {what}"));
+    }
+    for what in ["two", "three", "four"] {
+        assert_eq!(said(&all.hosts).await, what);
+    }
+}
+
+#[tokio::test]
+async fn a_pulled_cable_is_noticed_and_someone_else_hosts() {
+    let fake = Fake::start().await;
+    let all = playing(&fake).await;
+    let kafei = all.lobby.people[1].id.clone();
+    let host = Play::Leave { lobby: None };
+    all.hosts.say(&host).await.unwrap();
+    let left = |heard| matches!(heard, Heard::Gone { why: End::Left }).then_some(());
+    heard(&all.hosts, left).await;
+    let now = lobby(&all.plays, |lobby| lobby.host.who == kafei).await;
+    assert_eq!((now.host.number, now.people.len()), (2, 1));
+    let friends = all.anju.cup.friends().await.unwrap();
+    assert_eq!(
+        friends.online.len(),
+        1,
+        "leaving a lobby isn't going offline"
+    );
+
+    all.cable.is(Is::Pulled);
+    timeout(Duration::from_secs(9), line_is(&all.plays, false))
+        .await
+        .expect("noticed too late");
+    all.cable.is(Is::Cut);
+    all.cable.is(Is::In);
+    line_is(&all.plays, true).await;
+}
+
+#[tokio::test]
+async fn everyone_is_back_by_themselves_after_astral_starts_again() {
+    let fake = Fake::start().await;
+    let all = playing(&fake).await;
+    let keep = Play::Keep {
+        host: 1,
+        version: 1,
+        block: "match".to_string(),
+    };
+    all.hosts.say(&keep).await.unwrap();
+    all.hosts.say(&say("one")).await.unwrap();
+    said(&all.plays).await;
+    sleep(Duration::from_millis(1500)).await;
+
+    let stopped = fake.stop();
+    for program in [&all.hosts, &all.plays] {
+        line_is(program, false).await;
+    }
+    let _fake = stopped.start().await;
+    let behind = |heard| (heard == Heard::Behind).then_some(());
+    for program in [&all.hosts, &all.plays] {
+        line_is(program, true).await;
+        heard(program, behind).await;
+    }
+    let kept = |heard| match heard {
+        Heard::Kept { block, .. } => Some(block),
+        _ => None,
+    };
+    assert_eq!(heard(&all.hosts, kept).await, "match");
+    let everyone = |lobby: &Lobby| lobby.people.iter().all(|one| one.here);
+    lobby(&all.plays, everyone).await;
+    all.hosts.say(&say("two")).await.unwrap();
+    assert_eq!(said(&all.plays).await, "two");
+}
+
+#[tokio::test]
+async fn closing_keeps_the_seat_and_only_leaving_gives_it_up() {
+    let fake = Fake::start().await;
+    let all = playing(&fake).await;
+    drop(all.plays);
+    lobby(&all.hosts, |lobby| !lobby.people[1].here).await;
+
+    let plays = opens(&all.kafei).await;
+    plays.say(&Play::Watch).await.unwrap();
+    let mine = |heard| match heard {
+        Heard::Yours { lobbies, .. } => lobbies.into_iter().next(),
+        _ => None,
+    };
+    assert_eq!(heard(&plays, mine).await.lobby, all.lobby.id);
+    let leave = Play::Leave {
+        lobby: Some(all.lobby.id.clone()),
+    };
+    plays.say(&leave).await.unwrap();
+    lobby(&all.hosts, |lobby| lobby.people.len() == 1).await;
+
+    all.kafei.off().await;
+    let end = async { while let Ok(Some(_)) = plays.hear().await {} };
+    timeout(Duration::from_secs(10), end).await.unwrap();
+    let none = Program::open(&all.kafei.cup.home).await.unwrap();
+    assert!(none.is_none(), "a program turned cup on");
 }
 
 /// Bombers Notebook will read what `cup on` prints, so its end has to come.

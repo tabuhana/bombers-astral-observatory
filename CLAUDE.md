@@ -32,6 +32,10 @@ crates/astral/src/        a library, and `astral` over it
   remake.rs               makes every picture again, without what else was in the file
   bucket.rs               where pictures are kept, signed the way S3 wants
   places.rs, town_list.rs the towns of the world, fetched from GeoNames once a month
+  lobby.rs                the rules of one lobby: seats, hosts, invites. No lines, no disk
+  room.rs                 the lines of the people in one, and what was said lately
+  lobbies.rs              all of them, and what programs ask
+  lobby_file.rs           lobbies on disk
   store.rs, schema/       the one file everything is kept in, and each step to its format
 crates/astral/tests/      fake/ is a whole Astral with a pretend Discord and a pretend bucket
 crates/cup/src/           a library, and `cup` over it
@@ -46,6 +50,7 @@ crates/cup/src/           a library, and `cup` over it
   device.rs               what this computer is called, and what kind it is
   stay.rs                 the part that stays on. Only it connects
   line.rs                 the open line to Astral
+  talks.rs                programs that play, and what brings them back after a drop
   astral.rs               what the part that stays on asks Astral for
   local.rs                how the commands talk to the part that stays on
   keys.rs                 the computer's own password store
@@ -83,6 +88,20 @@ crates/cup/tests/         the real `cup` with a real Astral
   everything else works. The pictures bucket isn't the one the copies go to.
 - `places.db` isn't in the copies: it can always be fetched again.
 - The friends commands ask the `cup` that is on, and that one asks Astral.
+- A program that plays with others opens the same pipe and writes `"play"`. After that every
+  line in is a `Play` and every line out a `Heard`, until one side closes. The words are
+  in `shared/src/lobbies.rs`. That pipe can also change friends and the profile, so
+  whatever stands between it and a game's page passes on `Play` and nothing else.
+- Astral holds who is in a lobby, who sits where and who hosts; the host's PC holds the
+  game. Astral never looks inside what is said. No lobby is shown to anyone who isn't in
+  it or asked to it.
+- What is said is sure, once and in order: `cup` counts it and says it again until Astral
+  has it, and asks for what came while the line was gone. Astral keeps the last few in
+  memory. When that isn't enough, or Astral started again, they hear `behind`.
+- A place is replaced by a newer one wherever it waits.
+- Every new host has a higher number, and what an old one says as the host is dropped.
+- A change to a lobby is on disk before anyone hears of it.
+- While a match runs, whoever waits for the next one hears nothing of it.
 - The data's format changes by adding a file to `schema/`, never by editing one.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.
 - Its address is `https://astral.hanascript.com`, apart from today's server.

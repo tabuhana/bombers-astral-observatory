@@ -1,18 +1,23 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
+use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{SinkExt, StreamExt};
 use shared::FromAstral;
-use tokio::time::{MissedTickBehavior, interval};
+use tokio::sync::Notify;
+use tokio::time::{sleep, timeout};
 
-use crate::app::Astral;
+use crate::app::{Astral, Pace};
+use crate::lobbies::Line;
+use crate::room::{Out, text};
 use crate::store::Session;
 
-// `cup` has nothing long to say yet.
-const LONGEST: usize = 4 * 1024;
+const LONGEST: usize = 1024 * 1024;
 
 /// The line a `cup` holds open for as long as it is on.
 pub async fn connect(
@@ -21,42 +26,146 @@ pub async fn connect(
     line: WebSocketUpgrade,
 ) -> Response {
     line.max_message_size(LONGEST)
-        .on_upgrade(async move |mut line| {
+        .on_upgrade(async move |line| {
             let _here = astral.online.arrive(&session.person.id);
+            let out = Arc::new(Out::default());
+            let name = session.person.name.clone();
+            out.sure(text(&FromAstral::Hello { name }));
+            let mut programs = Line::new(session.person.clone(), out.clone());
+            let (sends, hears) = line.split();
+            let plays = Plays::default();
             // An error here is a line that broke, which is how most of them end.
-            let _ = hold(&mut line, session, &astral).await;
+            let broke = tokio::select! {
+                _ = send(sends, &out, &plays, &astral.pace) => None,
+                heard = hear(hears, &mut programs, &plays, &astral) => heard.err(),
+                () = until_signed_out(&session, &astral) => None,
+            };
+            let left = astral.lobbies.hang_up(programs).await;
+            for error in broke.into_iter().chain(left.err()) {
+                eprintln!("line: {error:#}");
+            }
         })
 }
 
-async fn hold(line: &mut WebSocket, session: Session, astral: &Astral) -> Result<()> {
-    let name = session.person.name.clone();
-    let hello = FromAstral::Hello { name };
-    line.send(Message::text(serde_json::to_string(&hello)?))
-        .await?;
-    let mut ping = interval(astral.pace.ping);
-    ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut heard = Instant::now();
-    let mut used = Instant::now();
+/// Whether anyone plays over this line, and so has to be missed soon.
+#[derive(Default)]
+struct Plays {
+    now: AtomicBool,
+    changed: Notify,
+}
+
+impl Plays {
+    fn set(&self, plays: bool) {
+        if self.now.swap(plays, Ordering::Relaxed) != plays {
+            self.changed.notify_one();
+        }
+    }
+
+    fn pick(&self, playing: Duration, not: Duration) -> Duration {
+        match self.now.load(Ordering::Relaxed) {
+            true => playing,
+            false => not,
+        }
+    }
+}
+
+async fn send(
+    mut line: SplitSink<WebSocket, Message>,
+    out: &Out,
+    plays: &Plays,
+    pace: &Pace,
+) -> Result<()> {
+    let mut pinged = Instant::now();
     loop {
+        let every = plays.pick(pace.ping_playing, pace.ping);
         tokio::select! {
-            _ = ping.tick() => {
-                // A sleeping laptop never hangs up.
-                if heard.elapsed() > astral.pace.gone {
-                    return Ok(());
-                }
-                if used.elapsed() > astral.pace.using {
-                    if !astral.store.still_uses(&session).await? {
-                        return Ok(());
-                    }
-                    used = Instant::now();
-                }
-                line.send(Message::Ping(Default::default())).await?;
-            }
-            said = line.recv() => match said {
-                Some(Ok(_)) => heard = Instant::now(),
-                Some(Err(error)) => return Err(error.into()),
+            next = out.next() => match next {
+                Some(text) => line.send(Message::text(text)).await?,
                 None => return Ok(()),
             },
+            () = sleep(every.saturating_sub(pinged.elapsed())) => {
+                line.send(Message::Ping(Default::default())).await?;
+                pinged = Instant::now();
+            }
+            () = plays.changed.notified() => {}
         }
+    }
+}
+
+async fn hear(
+    mut line: SplitStream<WebSocket>,
+    programs: &mut Line,
+    plays: &Plays,
+    astral: &Astral,
+) -> Result<()> {
+    let mut flow = Flow::new(Instant::now());
+    loop {
+        // A sleeping laptop never hangs up.
+        let gone = plays.pick(astral.pace.gone_playing, astral.pace.gone);
+        let Ok(Some(Ok(said))) = timeout(gone, line.next()).await else {
+            return Ok(());
+        };
+        let Message::Text(said) = said else {
+            continue;
+        };
+        let wait = flow.after(said.len(), Instant::now());
+        // Even a sleep of nothing takes a millisecond or more.
+        if !wait.is_zero() {
+            sleep(wait).await;
+        }
+        // From a newer `cup`, or not from one at all.
+        if let Ok(said) = serde_json::from_str(&said) {
+            astral.lobbies.hear(programs, said).await?;
+            plays.set(programs.plays());
+        }
+    }
+}
+
+/// Being on counts as using the key.
+async fn until_signed_out(session: &Session, astral: &Astral) {
+    loop {
+        sleep(astral.pace.using).await;
+        if !matches!(astral.store.still_uses(session).await, Ok(true)) {
+            return;
+        }
+    }
+}
+
+/// Holds one line to what everyone can have, by reading it slower.
+struct Flow {
+    paid: Instant,
+}
+
+const MESSAGE: Duration = Duration::from_millis(5);
+const BYTES_A_SECOND: f64 = 256.0 * 1024.0;
+const AT_ONCE: Duration = Duration::from_secs(4);
+
+impl Flow {
+    fn new(now: Instant) -> Self {
+        Self { paid: now }
+    }
+
+    fn after(&mut self, size: usize, now: Instant) -> Duration {
+        let costs = MESSAGE.max(Duration::from_secs_f64(size as f64 / BYTES_A_SECOND));
+        self.paid = self.paid.max(now) + costs;
+        self.paid.duration_since(now).saturating_sub(AT_ONCE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_can_say_a_lot_at_once_but_not_for_long() {
+        let now = Instant::now();
+        let mut flow = Flow::new(now);
+        let first = (0..800).map(|_| flow.after(10, now)).max().unwrap();
+        assert_eq!(first, Duration::ZERO);
+        assert_eq!(flow.after(10, now), MESSAGE);
+
+        let later = now + Duration::from_secs(5);
+        assert_eq!(flow.after(1024 * 1024, later), Duration::ZERO);
+        assert!(flow.after(1024 * 1024, later) >= Duration::from_secs(3));
     }
 }

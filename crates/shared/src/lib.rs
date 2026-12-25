@@ -2,7 +2,9 @@
 
 mod device;
 mod friends;
+mod lobbies;
 mod name;
+mod outbox;
 mod pictures;
 mod places;
 mod profile;
@@ -14,7 +16,12 @@ use serde::{Deserialize, Serialize};
 
 pub use device::{Device, Kind};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
+pub use lobbies::{
+    End, Heard, Host, InLobby, Invite, Invited, LARGEST_KEPT, LARGEST_PLACE, LARGEST_SAID, Lobby,
+    MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,
+};
 pub use name::good_name;
+pub use outbox::Outbox;
 pub use pictures::{LARGEST_PICTURE, PICTURES, picture_type};
 pub use places::{Found, Look, PLACES, Place};
 pub use profile::{Edit, Edited, Filled, Group, Mine, PROFILE, Said, Shown, Theirs, good_group};
@@ -82,6 +89,27 @@ pub enum Claimed {
 pub enum FromAstral {
     /// Always first.
     Hello { name: String },
+    /// A program is in a lobby now, or back in it.
+    Seated {
+        talk: u32,
+        lobby: String,
+        /// Shows that it's the same program when it comes back.
+        chair: String,
+        /// Another one after Astral started again, and then nothing said before counts.
+        run: String,
+        /// Hears everything after this `n`.
+        after: u64,
+        /// The last `count` Astral has from it.
+        got: u64,
+    },
+    /// Everything up to this `count` arrived.
+    Got { talk: u32, count: u64 },
+    Heard {
+        talk: u32,
+        /// Counts what is said in a lobby. Only `Heard::Said` has one.
+        n: Option<u64>,
+        heard: Heard,
+    },
 }
 
 #[cfg(test)]

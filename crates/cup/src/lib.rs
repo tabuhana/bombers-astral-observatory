@@ -20,6 +20,7 @@ mod profile;
 mod sign_in;
 mod status;
 mod stay;
+mod talks;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -29,7 +30,7 @@ pub use friends::{Act, page};
 pub use here::here;
 pub use home::Home;
 pub use keys::{Keys, SystemKeys};
-pub use local::{Answer, Ask, ask};
+pub use local::{Answer, Ask, Program, ask};
 pub use profile::my_page;
 pub use stay::stay;
 use tokio::task::spawn_blocking;

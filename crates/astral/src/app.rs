@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,7 +7,9 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
+use axum::serve::ListenerExt;
 use shared::{CLAIM, CONNECT, FRIENDS, PICTURES, PLACES, PROFILE, SIGN_IN, STATUS, Start};
+use tokio::net::TcpListener;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::bucket::Bucket;
@@ -14,6 +17,8 @@ use crate::connect::connect;
 use crate::discord::Discord;
 use crate::friends;
 use crate::limit::{Limit, limit};
+use crate::lobbies::Lobbies;
+use crate::lobby::Waits;
 use crate::one_use::OneUse;
 use crate::online::Online;
 use crate::pictures::{self, Pictures};
@@ -42,6 +47,7 @@ pub struct Astral {
     pub(crate) limit: Limit,
     pub(crate) places: Places,
     pub(crate) pictures: Pictures,
+    pub(crate) lobbies: Lobbies,
     pub(crate) pace: Pace,
 }
 
@@ -50,6 +56,12 @@ pub struct Pace {
     pub ping: Duration,
     /// Silent for this long is gone.
     pub gone: Duration,
+    /// The same two for a line someone is in a lobby over.
+    pub ping_playing: Duration,
+    pub gone_playing: Duration,
+    /// How often the clock of the lobbies moves on.
+    pub tick: Duration,
+    pub waits: Waits,
     /// How often being on counts as using the key.
     pub using: Duration,
 }
@@ -59,6 +71,14 @@ impl Default for Pace {
         Self {
             ping: Duration::from_secs(25),
             gone: Duration::from_secs(60),
+            ping_playing: Duration::from_secs(2),
+            gone_playing: Duration::from_secs(5),
+            tick: Duration::from_secs(1),
+            waits: Waits {
+                host: 10,
+                seat: 2 * 60,
+                invite: 60 * 60,
+            },
             using: Duration::from_secs(24 * 60 * 60),
         }
     }
@@ -69,6 +89,7 @@ impl Astral {
         Self {
             places,
             pictures: Pictures::new(None),
+            lobbies: Lobbies::new(store.clone()),
             store,
             discord,
             online: Online::default(),
@@ -98,8 +119,16 @@ impl Astral {
     }
 }
 
-pub fn routes(astral: impl Into<Arc<Astral>>) -> Router {
-    let astral = astral.into();
+pub async fn serve(door: TcpListener, astral: Arc<Astral>) -> anyhow::Result<()> {
+    // A move in a game is small, and shouldn't wait for more to send along with it.
+    let door = door.tap_io(|line| {
+        let _ = line.set_nodelay(true);
+    });
+    let app = routes(astral).into_make_service_with_connect_info::<SocketAddr>();
+    Ok(axum::serve(door, app).await?)
+}
+
+fn routes(astral: Arc<Astral>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route(SIGN_IN, get(sign_in::start))

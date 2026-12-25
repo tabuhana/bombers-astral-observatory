@@ -3,7 +3,7 @@
 
 use std::io::Write;
 use std::process::Stdio;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -16,10 +16,13 @@ use tokio::time::sleep;
 use crate::astral::Astral;
 use crate::line::Line;
 use crate::local::{self, Answer};
+use crate::talks::Talks;
 use crate::{Cup, Home, home, inherit};
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
+// Someone else hosts a match 10 seconds after its host is gone.
+const LONGEST_WAIT_PLAYING: Duration = Duration::from_secs(4);
 
 /// What it tells the `cup on` that started it, once.
 #[derive(Debug, Serialize, Deserialize)]
@@ -92,9 +95,10 @@ pub async fn stay(home: &Home) -> Result<()> {
         name,
         connected: true,
     });
+    let talks = Arc::new(Talks::default());
     let off = tokio::select! {
-        off = local::answer(door, &now, &astral) => Some(off?),
-        () = keep(home, key, line, &now) => None,
+        off = local::answer(door, &now, &astral, &talks) => Some(off?),
+        () = keep(home, key, line, &now, &talks) => None,
     };
     // Off is only said once `cup on` would work again.
     drop(lock);
@@ -115,9 +119,9 @@ fn report(began: &Began) -> Result<()> {
 }
 
 /// Connects again whenever the line goes, until Astral refuses the key.
-async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>) {
+async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, talks: &Talks) {
     loop {
-        line.hold().await;
+        line.hold(talks).await;
         connected_is(false, now);
         let mut wait = FIRST_WAIT;
         line = loop {
@@ -125,7 +129,13 @@ async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>) {
             match Line::open(&home.astral, key).await {
                 Ok(Some(line)) => break line,
                 Ok(None) => return,
-                Err(_) => wait = (wait * 2).min(LONGEST_WAIT),
+                Err(_) => {
+                    let longest = match talks.play() {
+                        true => LONGEST_WAIT_PLAYING,
+                        false => LONGEST_WAIT,
+                    };
+                    wait = (wait * 2).min(longest);
+                }
             }
         };
         connected_is(true, now);
