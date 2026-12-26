@@ -37,6 +37,8 @@ tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tower-http = { version = "0.7", features = ["timeout"] }
 ulid = "3"
+unicode-properties = { version = "0.1", default-features = false, features = ["emoji"] }
+unicode-segmentation = "1"
 url = "2"
 windows = { version = "0.101", features = ["Devices_Geolocation", "Foundation"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Power"] }

@@ -14,6 +14,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::app::{Astral, Pace};
 use crate::lobbies::Line;
+use crate::messages::{self, Asks};
 use crate::room::{Out, text};
 use crate::store::Session;
 
@@ -36,10 +37,13 @@ pub async fn connect(
             let mut programs = Line::new(session.person.clone(), out.clone());
             let (sends, hears) = line.split();
             let plays = Plays::default();
+            let (asks, asked) = messages::waiting();
+            let to = (me.as_str(), &out, asks);
             // An error here is a line that broke, which is how most of them end.
             let broke = tokio::select! {
                 _ = send(sends, &out, &plays, &astral.pace) => None,
-                heard = hear(hears, &mut programs, (me, &out), &plays, &astral) => heard.err(),
+                heard = hear(hears, &mut programs, to, &plays, &astral) => heard.err(),
+                () = messages::work(&astral, me, &out, asked) => None,
                 () = until_signed_out(&session, &astral) => None,
             };
             astral.news.forget(me, &out);
@@ -100,9 +104,9 @@ async fn send(
 async fn hear(
     mut line: SplitStream<WebSocket>,
     programs: &mut Line,
-    (me, out): (&str, &Arc<Out>),
+    (me, out, asks): (&str, &Arc<Out>, Asks),
     plays: &Plays,
-    astral: &Astral,
+    astral: &Arc<Astral>,
 ) -> Result<()> {
     let mut flow = Flow::new(Instant::now());
     let mut told = false;
@@ -124,8 +128,10 @@ async fn hear(
         match serde_json::from_str(&said) {
             Ok(ToAstral::Friends) if !told => {
                 told = true;
-                astral.news.watch(me, out.clone());
+                astral.watch(me, out).await?;
             }
+            Ok(ToAstral::Do { ask, what }) => asks.does(out, ask, what),
+            Ok(ToAstral::LookUp { ask, what }) => asks.looks(out, ask, what),
             Ok(said) => {
                 astral.lobbies.hear(programs, said).await?;
                 plays.set(programs.plays());

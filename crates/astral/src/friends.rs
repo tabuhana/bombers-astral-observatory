@@ -41,8 +41,11 @@ pub async fn status(
     Json(status): Json<Status>,
 ) -> Result<StatusCode, Problem> {
     let me = session.person.id;
-    astral.store.show(me.clone(), status).await?;
+    let seen = astral.store.show(me.clone(), status).await?;
     astral.news.about(&me);
+    if seen {
+        astral.tell_seen(&me).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -64,16 +67,24 @@ pub async fn change(
             astral.lobbies.yours(&me).await?;
             astral.lobbies.yours(&other).await?;
         }
+        // A chat is only there while they're friends.
+        astral.tell_chats(&me).await?;
+        astral.tell_chats(&other).await?;
     }
     Ok(Json(went))
 }
 
 impl Store {
-    async fn show(&self, me: String, status: Status) -> Result<()> {
+    /// Whether friends can see now that they read something while hidden.
+    async fn show(&self, me: String, status: Status) -> Result<bool> {
         self.with(move |db| {
+            let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let show = "UPDATE people SET status = ?2 WHERE id = ?1";
-            db.execute(show, [&me, status.word()])?;
-            Ok(())
+            turn.execute(show, [&me, status.word()])?;
+            let seen = "UPDATE in_chat SET shown = read WHERE person = ?1 AND shown < read";
+            let seen = status != Status::Offline && turn.execute(seen, [&me])? > 0;
+            turn.commit()?;
+            Ok(seen)
         })
         .await
     }

@@ -108,7 +108,7 @@ pub async fn stay(home: &Home) -> Result<()> {
         name,
         connected: true,
     });
-    let programs = Arc::new(Programs::default());
+    let programs = Arc::new(Programs::new(&home.folder));
     let off = tokio::select! {
         off = local::answer(door, &now, &astral, &programs) => Some(off?),
         () = keep(home, key, line, &now, &programs) => None,

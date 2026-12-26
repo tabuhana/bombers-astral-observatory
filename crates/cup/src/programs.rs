@@ -1,5 +1,6 @@
 //! Everything on this computer that hears from Astral by itself.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use shared::FromAstral;
@@ -7,17 +8,25 @@ use shared::FromAstral;
 use crate::screens::Screens;
 use crate::talks::{Talks, ToSend};
 
-#[derive(Default)]
 pub struct Programs {
     pub talks: Talks,
     pub screens: Screens,
 }
 
 impl Programs {
+    pub fn new(folder: &Path) -> Self {
+        Self {
+            talks: Talks::default(),
+            screens: Screens::new(folder),
+        }
+    }
+
     pub fn heard(&self, said: FromAstral) {
         match said {
-            FromAstral::Friends(friends) => self.screens.friends(friends),
-            said => self.talks.heard(said),
+            FromAstral::Seated { .. } | FromAstral::Got { .. } | FromAstral::Heard { .. } => {
+                self.talks.heard(said);
+            }
+            said => self.screens.heard(said),
         }
     }
 

@@ -9,7 +9,7 @@ use ulid::Ulid;
 
 /// How the file got to be what it is. A new step goes at the end, and an old one never
 /// changes: files that took it are out there.
-const STEPS: [&str; 7] = [
+const STEPS: [&str; 8] = [
     include_str!("schema/1.sql"),
     include_str!("schema/2.sql"),
     include_str!("schema/3.sql"),
@@ -17,6 +17,7 @@ const STEPS: [&str; 7] = [
     include_str!("schema/5.sql"),
     include_str!("schema/6.sql"),
     include_str!("schema/7.sql"),
+    include_str!("schema/8.sql"),
 ];
 // Signing in lasts until it goes unused for this long.
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -50,6 +51,8 @@ impl Store {
         db.busy_timeout(WAIT)?;
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "foreign_keys", true)?;
+        // What is deleted is overwritten too.
+        db.pragma_update(None, "secure_delete", true)?;
         prepare(&mut db)?;
         Ok(Self {
             db: Arc::new(Mutex::new(db)),

@@ -28,6 +28,7 @@ install -m 755 restore.sh /usr/local/bin/astral-restore
 install -m 755 pictures.sh /usr/local/bin/astral-pictures
 install -m 755 library.sh /usr/local/bin/astral-library
 install -m 755 owner.sh /usr/local/bin/astral-owner
+install -m 755 messages.sh /usr/local/bin/astral-messages
 install -m 755 astral-update.sh /usr/local/bin/astral-update
 install -m 644 astral-backup.service astral-backup.timer /etc/systemd/system/
 systemctl daemon-reload
@@ -41,6 +42,22 @@ fi
 if [ -e "$program" ]; then
 	cp -p "$program" "$program.last"
 	cp -p "$service" "$service.last"
+fi
+
+key=/etc/astral/messages.env
+if [ ! -s "$key" ]; then
+	# A new key would open nothing of what an older one encrypted.
+	if [ -e "$data/astral.db" ] &&
+		sqlite3 "$data/astral.db" 'SELECT one FROM key_check' 2>/dev/null | grep -q 1; then
+		echo "The key for messages is gone, so there are none until it's back: astral-messages key back"
+	else
+		(
+			umask 077
+			echo "MESSAGES_KEY=$(openssl rand -base64 32)" >"$key.new"
+		)
+		mv "$key.new" "$key"
+		echo "Messages have a key now. Keep a copy of it: astral-messages key"
+	fi
 fi
 
 install -m 644 astral.service "$service"

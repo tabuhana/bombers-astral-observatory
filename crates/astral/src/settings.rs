@@ -1,10 +1,11 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use bucket::Bucket;
 use url::Url;
 
-use crate::{Discord, Sites};
+use crate::{Discord, Seal, Sites};
 
 const BACK: &str = "/sign-in/back";
 const PICTURES: [&str; 3] = ["PICTURES_PLACE", "PICTURES_ID", "PICTURES_SECRET"];
@@ -22,6 +23,7 @@ pub struct Settings {
     discord_secret: String,
     pictures: Option<Kept>,
     library: Option<Kept>,
+    messages: Option<Arc<Seal>>,
 }
 
 impl Settings {
@@ -57,6 +59,14 @@ impl Settings {
 
         let pictures = kept(PICTURES, &get, &mut wrong);
         let library = kept(LIBRARY, &get, &mut wrong);
+        let messages = match get("MESSAGES_KEY").map(|key| Seal::new(&key)) {
+            Some(Ok(seal)) => Some(Arc::new(seal)),
+            Some(Err(why)) => {
+                wrong.push(format!("MESSAGES_KEY: {why}"));
+                None
+            }
+            None => None,
+        };
 
         match (parsed_port, parsed_address) {
             (Some(port), Some(address)) if wrong.is_empty() => Ok(Self {
@@ -67,6 +77,7 @@ impl Settings {
                 discord_secret,
                 pictures,
                 library,
+                messages,
             }),
             _ => bail!("Astral can't start:\n  {}", wrong.join("\n  ")),
         }
@@ -79,6 +90,11 @@ impl Settings {
             self.address.join(BACK)?.to_string(),
             Sites::default(),
         )
+    }
+
+    /// What messages are encrypted with, once there is a key.
+    pub fn messages(&self) -> Option<Arc<Seal>> {
+        self.messages.clone()
     }
 
     /// Where pictures are kept, once there is one.

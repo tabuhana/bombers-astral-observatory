@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use astral::{
-    Astral, Discord, Places, Sites, Source, Store, keep_lobbies, keep_news, keep_tidy, serve,
+    Astral, Discord, Places, Seal, Sites, Source, Store, keep_lobbies, keep_news, keep_tidy, serve,
 };
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -33,6 +33,11 @@ type Buckets = (Arc<FakeBucket>, Arc<FakeBucket>);
 pub fn reach(place: &str) -> Bucket {
     let (id, secret) = ("bucket-id".to_string(), "bucket-secret".to_string());
     Bucket::new(place.parse().unwrap(), id, secret).unwrap()
+}
+
+/// A key for messages, another one for every letter.
+pub fn seal(letter: &str) -> Arc<Seal> {
+    Arc::new(Seal::new(&format!("{}=", letter.repeat(43))).unwrap())
 }
 
 pub struct Fake {
@@ -114,7 +119,8 @@ impl Fake {
         let astral = Arc::new(change(
             astral
                 .with_bucket(Some(pictures))
-                .with_library(Some(reach(&shelf))),
+                .with_library(Some(reach(&shelf)))
+                .with_messages(Some(seal("A"))),
         ));
 
         runtime.spawn(keep_tidy(astral.clone()));

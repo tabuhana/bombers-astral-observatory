@@ -17,6 +17,8 @@ EnvironmentFile=/etc/astral/discord.env
 EnvironmentFile=-/etc/astral/pictures.env
 # The same for the library, once astral-library has made it. This key can only read.
 EnvironmentFile=-/etc/astral/library.env
+# What messages are encrypted with. astral-update makes it. It's in no copy.
+EnvironmentFile=-/etc/astral/messages.env
 StateDirectory=astral
 StateDirectoryMode=0700
 Restart=always

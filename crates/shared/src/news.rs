@@ -1,15 +1,39 @@
 use serde::{Deserialize, Serialize};
 
-use crate::Friends;
+use crate::{Chat, Friends, Message, Unsent};
 
 /// What a screen hears from `cup` by itself, one to a line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "says", rename_all = "kebab-case")]
 pub enum News {
     /// Whether Astral can be reached. Always first, and at every change.
-    Line { connected: bool },
+    Line {
+        connected: bool,
+    },
     /// The whole list, at first and whenever something in it is different.
     Friends(Friends),
+    /// Every chat, each time Astral is there again and when a friendship begins or ends.
+    /// `you` is their own id.
+    Chats {
+        you: String,
+        chats: Vec<Chat>,
+    },
+    /// A new message, or one that changed. `Chat` always follows.
+    Message {
+        friend: String,
+        message: Message,
+    },
+    Chat {
+        chat: Chat,
+    },
+    /// For the next five seconds.
+    Writing {
+        friend: String,
+    },
+    /// All that isn't sent yet, at every change.
+    Waiting {
+        messages: Vec<Unsent>,
+    },
 }
 
 #[cfg(test)]

@@ -80,8 +80,15 @@ impl News {
         }
     }
 
-    fn watched(&self, person: &str) -> bool {
+    pub fn watched(&self, person: &str) -> bool {
         lock(&self.watching).contains_key(person)
+    }
+
+    /// To everything they have open.
+    pub fn send_to(&self, person: &str, what: &FromAstral) {
+        for one in lock(&self.watching).get(person).into_iter().flatten() {
+            one.out.sure(text(what));
+        }
     }
 
     fn send(&self, person: &str, friends: &Friends) {

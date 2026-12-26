@@ -21,6 +21,7 @@ mod pictures;
 mod places;
 mod profile;
 mod programs;
+mod recent;
 mod screens;
 mod sign_in;
 mod space;
@@ -28,6 +29,7 @@ mod status;
 mod stay;
 mod talks;
 mod unpack;
+mod unsent;
 
 use std::path::PathBuf;
 use std::sync::Arc;

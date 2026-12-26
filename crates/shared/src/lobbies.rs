@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::{Do, LookUp};
+
 /// The largest `Say`. A whole table of today's largest games fits.
 pub const LARGEST_SAID: usize = 64 * 1024;
 /// The largest place.
@@ -293,8 +295,17 @@ pub enum ToAstral {
     Closed {
         talk: u32,
     },
-    /// Hear `FromAstral::Friends` for as long as this line is open.
+    /// Hear of friends and chats for as long as this line is open.
     Friends,
+    /// `ask` is a number that comes back with the answer.
+    Do {
+        ask: u32,
+        what: Do,
+    },
+    LookUp {
+        ask: u32,
+        what: LookUp,
+    },
 }
 
 #[cfg(test)]

@@ -2,9 +2,11 @@
 
 mod admin;
 mod device;
+mod emoji;
 mod friends;
 mod library;
 mod lobbies;
+mod messages;
 mod name;
 mod news;
 mod outbox;
@@ -20,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 pub use admin::{ADMIN, Decide, Decided, Everyone, Role, Someone};
 pub use device::{Device, Kind};
+pub use emoji::good_emoji;
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use library::{
     FILES, LARGEST_LIST, LIBRARY, LIBRARY_KEY, LIST, List, Missing, Need, Sealed, Version,
@@ -28,6 +31,10 @@ pub use library::{
 pub use lobbies::{
     End, Heard, Host, InLobby, Invite, Invited, LARGEST_KEPT, LARGEST_PLACE, LARGEST_SAID, Lobby,
     MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,
+};
+pub use messages::{
+    Chat, Do, LONGEST_MESSAGE, LookUp, MOST_EMOJI, MOST_PINS, MOST_REACTIONS, Match, Message, Near,
+    PAGE, Page, Reaction, Reply, Told, Unsent,
 };
 pub use name::good_name;
 pub use news::News;
@@ -99,7 +106,9 @@ pub enum Claimed {
 #[serde(tag = "says", rename_all = "kebab-case")]
 pub enum FromAstral {
     /// Always first.
-    Hello { name: String },
+    Hello {
+        name: String,
+    },
     /// A program is in a lobby now, or back in it.
     Seated {
         talk: u32,
@@ -114,7 +123,10 @@ pub enum FromAstral {
         got: u64,
     },
     /// Everything up to this `count` arrived.
-    Got { talk: u32, count: u64 },
+    Got {
+        talk: u32,
+        count: u64,
+    },
     Heard {
         talk: u32,
         /// Counts what is said in a lobby. Only `Heard::Said` has one.
@@ -124,6 +136,29 @@ pub enum FromAstral {
     /// The whole list, once it was asked for with `ToAstral::Friends`, and again whenever
     /// something in it is different.
     Friends(Friends),
+    /// Every chat, once it was asked for with `ToAstral::Friends`, before anything else
+    /// about one. Again when a friendship begins or ends.
+    Chats {
+        you: String,
+        chats: Vec<Chat>,
+    },
+    /// A new message, or one that changed. `Chat` always follows.
+    Message {
+        friend: String,
+        message: Message,
+    },
+    Chat {
+        chat: Chat,
+    },
+    /// A friend is writing, for the next few seconds.
+    Writing {
+        friend: String,
+    },
+    /// The answer to a `Do` or a `LookUp`.
+    Told {
+        ask: u32,
+        told: Told,
+    },
 }
 
 #[cfg(test)]

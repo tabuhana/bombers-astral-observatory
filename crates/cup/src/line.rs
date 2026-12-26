@@ -110,7 +110,8 @@ mod tests {
             Ok::<_, ()>(Message::Ping(Default::default()))
         });
         let socket = std::pin::pin!(sounds.chain(stream::pending()));
-        until_silent(socket, &Programs::default()).await;
+        let folder = tempfile::tempdir().unwrap();
+        until_silent(socket, &Programs::new(folder.path())).await;
 
         assert_eq!(began.elapsed().as_secs(), (SILENT * 5 / 2).as_secs());
     }

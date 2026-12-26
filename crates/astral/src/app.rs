@@ -24,6 +24,7 @@ use crate::library::{self, Library};
 use crate::limit::{Limit, limit};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
+use crate::messages::Messages;
 use crate::news::News;
 use crate::one_use::OneUse;
 use crate::online::Online;
@@ -31,6 +32,7 @@ use crate::pictures::{self, Pictures};
 use crate::places::{Places, look};
 use crate::problem::Problem;
 use crate::profile;
+use crate::seal::Seal;
 use crate::sign_in::{self, Waiting};
 use crate::space;
 use crate::store::Store;
@@ -57,6 +59,7 @@ pub struct Astral {
     pub(crate) library: Library,
     pub(crate) lobbies: Lobbies,
     pub(crate) news: News,
+    pub(crate) messages: Messages,
     pub(crate) pace: Pace,
 }
 
@@ -75,6 +78,8 @@ pub struct Pace {
     pub list: Duration,
     /// How often being on counts as using the key.
     pub using: Duration,
+    /// How long each message and each change to one has to wait, once there were many.
+    pub change: Duration,
 }
 
 impl Default for Pace {
@@ -92,6 +97,7 @@ impl Default for Pace {
             },
             list: Duration::from_secs(60),
             using: Duration::from_secs(24 * 60 * 60),
+            change: Duration::from_millis(500),
         }
     }
 }
@@ -104,6 +110,7 @@ impl Astral {
             library: Library::new(None),
             lobbies: Lobbies::new(store.clone()),
             news: News::default(),
+            messages: Messages::new(None),
             store,
             discord,
             online: Online::default(),
@@ -124,6 +131,12 @@ impl Astral {
     pub fn with_library(self, bucket: Option<Bucket>) -> Self {
         let library = Library::new(bucket);
         Self { library, ..self }
+    }
+
+    /// Without a key there are no messages.
+    pub fn with_messages(self, seal: Option<Arc<Seal>>) -> Self {
+        let messages = Messages::new(seal);
+        Self { messages, ..self }
     }
 
     pub fn with_pace(self, pace: Pace) -> Self {

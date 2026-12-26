@@ -127,7 +127,7 @@ impl Lobbies {
             }
             ToAstral::Closed { talk } => self.close(line, talk).await?,
             // The line itself sees to these.
-            ToAstral::Friends => {}
+            ToAstral::Friends | ToAstral::Do { .. } | ToAstral::LookUp { .. } => {}
         }
         Ok(())
     }

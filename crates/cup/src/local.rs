@@ -13,8 +13,8 @@ use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
-    Change, Changed, Decide, Decided, Edit, Edited, Everyone, Found, Friends, Heard, Look, Mine,
-    News, Outbox, Play, Space, Status, Theirs,
+    Change, Changed, Decide, Decided, Do, Edit, Edited, Everyone, Found, Friends, Heard, Look,
+    LookUp, Match, Mine, News, Outbox, Page, Play, Space, Status, Theirs, Told,
 };
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -50,6 +50,8 @@ pub enum Ask {
     Space,
     Everyone,
     Decide(Decide),
+    Chat(Do),
+    ReadChat(LookUp),
     /// From here on every line in is a `Play` and every line out a `Heard`, until either
     /// side closes.
     Play,
@@ -102,7 +104,23 @@ pub enum Answer {
     Everyone(Option<Everyone>),
     /// The same.
     Decided(Option<Decided>),
+    /// Why not, in words to show.
+    Chatted(Option<String>),
+    Page(Page),
+    Matches(Vec<Match>),
     Trouble(String),
+}
+
+impl From<Told> for Answer {
+    fn from(told: Told) -> Self {
+        match told {
+            Told::Done => Self::Chatted(None),
+            Told::No { why } => Self::Chatted(Some(why)),
+            Told::Trouble { why } => Self::Trouble(why),
+            Told::Page(page) => Self::Page(page),
+            Told::Matches { matches } => Self::Matches(matches),
+        }
+    }
 }
 
 async fn reach(home: &Home) -> Result<Option<Stream>> {
@@ -236,6 +254,20 @@ pub async fn answer(
                 let now = now.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 // Whoever asked may have left already.
                 let _ = say(&talk, &now).await;
+            }
+            Some(Ask::Chat(what)) => {
+                let programs = programs.clone();
+                tokio::spawn(async move {
+                    let answer = Answer::from(programs.screens.does(what).await);
+                    let _ = say(&talk, &answer).await;
+                });
+            }
+            Some(Ask::ReadChat(what)) => {
+                let programs = programs.clone();
+                tokio::spawn(async move {
+                    let answer = Answer::from(programs.screens.look_up(what).await);
+                    let _ = say(&talk, &answer).await;
+                });
             }
             // Astral can take a while, and nobody else should wait for that.
             Some(ask) => {

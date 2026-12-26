@@ -131,7 +131,6 @@ impl Talks {
         let mut now = self.now();
         let line = now.line.clone();
         match said {
-            FromAstral::Hello { .. } | FromAstral::Friends(_) => {}
             FromAstral::Seated {
                 talk: number,
                 lobby,
@@ -187,6 +186,8 @@ impl Talks {
                     talk.heard(n, &heard);
                 }
             }
+            // Never sent on to here.
+            _ => {}
         }
     }
 

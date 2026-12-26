@@ -10,11 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use computer::{Cable, Computer, Is, Memory};
-use cup::{Act, Cup, Home, Keys, Program, Screen, my_page, page};
+use cup::{Act, Answer, Ask, Cup, Home, Keys, Program, Screen, ask, my_page, page};
 use fake::Fake;
 use fake::buckets::DOT;
 use serde_json::{Value, json};
-use shared::{End, Friends, Heard, Lobby, Make, News, Play, Say, Status, Thing, To, Why};
+use shared::{
+    Chat, Do, End, Friends, Heard, Lobby, LookUp, Make, Message, Near, News, Page, Play, Say,
+    Status, Thing, To, Unsent, Why,
+};
 use tokio::io::{AsyncWriteExt, BufReader, duplex};
 use tokio::time::{sleep, timeout};
 
@@ -709,9 +712,178 @@ async fn turns_on() {
     assert_eq!(cup.on().await.unwrap(), BACK);
 }
 
+/// The next that isn't about a chat.
 async fn shows(screen: &mut Screen) -> Option<News> {
-    let hear = timeout(Duration::from_secs(20), screen.hear());
-    hear.await.expect("heard nothing").unwrap()
+    loop {
+        let hear = timeout(Duration::from_secs(20), screen.hear());
+        match hear.await.expect("heard nothing").unwrap() {
+            Some(News::Chats { .. } | News::Waiting { .. }) => {}
+            said => return said,
+        }
+    }
+}
+
+async fn chats<T>(screen: &mut Screen, like: impl Fn(News) -> Option<T>) -> T {
+    let hear = async {
+        loop {
+            let said = screen.hear().await.unwrap().expect("cup went off");
+            if let Some(found) = like(said) {
+                return found;
+            }
+        }
+    };
+    let hear = timeout(Duration::from_secs(20), hear);
+    hear.await.expect("heard nothing like it")
+}
+
+fn message(news: News) -> Option<Message> {
+    match news {
+        News::Message { message, .. } => Some(message),
+        _ => None,
+    }
+}
+
+fn waiting(news: News) -> Option<Vec<Unsent>> {
+    match news {
+        News::Waiting { messages } => Some(messages),
+        _ => None,
+    }
+}
+
+/// None when it went.
+async fn does(computer: &Computer, what: Do) -> Option<String> {
+    match ask(&computer.cup.home, &Ask::Chat(what)).await.unwrap() {
+        Some(Answer::Chatted(why)) => why,
+        Some(Answer::Trouble(why)) => Some(why),
+        other => panic!("not an answer: {other:?}"),
+    }
+}
+
+async fn writes(computer: &Computer, friend: &str, mark: &str) {
+    let what = Do::Write {
+        friend: friend.to_string(),
+        mark: mark.to_string(),
+        words: format!("mask {mark}"),
+        reply: None,
+    };
+    assert_eq!(does(computer, what).await, None);
+}
+
+async fn newest(computer: &Computer, friend: &str) -> Page {
+    let look = LookUp::Page {
+        friend: friend.to_string(),
+        near: Near::Newest,
+        many: 50,
+    };
+    match ask(&computer.cup.home, &Ask::ReadChat(look)).await.unwrap() {
+        Some(Answer::Page(page)) => page,
+        other => panic!("not a page: {other:?}"),
+    }
+}
+
+fn words(page: &Page) -> Vec<&str> {
+    let words = page.messages.iter().map(|one| one.words.as_deref());
+    words.map(|words| words.unwrap_or("deleted")).collect()
+}
+
+#[tokio::test]
+async fn messages_go_by_themselves_once_the_line_is_back() {
+    let fake = Fake::start().await;
+    let cable = Cable::to(&fake).await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    *fake.discord.who.lock().unwrap() = Some(("8".to_string(), "Kafei".to_string()));
+    let kafei = Computer::new(&cable.address);
+    kafei.on().await;
+    let code = anju.cup.friends().await.unwrap().code;
+    kafei.cup.add(&code).await.unwrap();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+    let hers = kafei.cup.friends().await.unwrap().online[0].id.clone();
+    let his = anju.cup.friends().await.unwrap().online[0].id.clone();
+    let mut inn = Screen::open(&anju.cup.home).await.unwrap().unwrap();
+    let mut screen = Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+
+    writes(&anju, &his, "1").await;
+    let first = chats(&mut screen, message).await;
+    assert_eq!(first.words.as_deref(), Some("mask 1"));
+    writes(&kafei, &hers, "2").await;
+    assert_eq!(chats(&mut screen, message).await.mark, "2");
+    assert!(chats(&mut screen, waiting).await.is_empty());
+
+    cable.is(Is::Cut);
+    kafei.until_connected(false).await;
+    for mark in ["3", "4", "5"] {
+        writes(&kafei, &hers, mark).await;
+    }
+    let all = chats(&mut screen, |news| {
+        waiting(news).filter(|all| all.len() == 3)
+    })
+    .await;
+    assert!(all.iter().all(|one| one.why.is_none()));
+    assert_eq!(words(&newest(&kafei, &hers).await), ["mask 1", "mask 2"]);
+    let pins = LookUp::Pins {
+        friend: hers.clone(),
+    };
+    let why = ask(&kafei.cup.home, &Ask::ReadChat(pins)).await.unwrap();
+    let away = "Astral can't be reached.".to_string();
+    assert_eq!(why, Some(Answer::Trouble(away)));
+    let forget = Do::Forget {
+        mark: "4".to_string(),
+    };
+    assert_eq!(does(&kafei, forget).await, None);
+    let mut late = Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+    let known = |news| match news {
+        News::Chats { chats, .. } => Some(chats),
+        _ => None,
+    };
+    let known: Vec<Chat> = chats(&mut late, known).await;
+    assert_eq!(known[0].last.as_ref().unwrap().mark, "2");
+    assert_eq!(chats(&mut late, waiting).await.len(), 2);
+
+    writes(&anju, &his, "6").await;
+    let mask_6 = |news| message(news).filter(|one| one.mark == "6");
+    chats(&mut inn, mask_6).await;
+    cable.is(Is::In);
+    chats(&mut screen, |news| waiting(news).filter(Vec::is_empty)).await;
+    let page = newest(&anju, &his).await;
+    assert_eq!(
+        words(&page),
+        ["mask 1", "mask 2", "mask 6", "mask 3", "mask 5"]
+    );
+    assert_eq!(newest(&kafei, &hers).await, page);
+}
+
+#[tokio::test]
+async fn what_could_not_be_sent_waits_even_after_cup_was_off() {
+    let fake = Fake::start().await;
+    let kafei = on_as(&fake, "8", "Kafei", &["", ""]).await;
+    let mut screen = Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+    writes(&kafei, "nobody", "1").await;
+    let refused = |news| waiting(news).filter(|all| all.iter().any(|one| one.why.is_some()));
+    let all = chats(&mut screen, refused).await;
+    assert_eq!(all[0].why.as_deref(), Some("You can't write to them."));
+
+    kafei.off().await;
+    kafei.on().await;
+    let mut screen = Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+    assert_eq!(chats(&mut screen, waiting).await, all);
+    let mark = "1".to_string();
+    assert_eq!(does(&kafei, Do::Again { mark }).await, None);
+    let trying = |news| waiting(news).filter(|all| all[0].why.is_none());
+    chats(&mut screen, trying).await;
+    chats(&mut screen, refused).await;
+    let mark = "1".to_string();
+    assert_eq!(does(&kafei, Do::Forget { mark }).await, None);
+    assert!(chats(&mut screen, waiting).await.is_empty());
+
+    writes(&kafei, "nobody", "2").await;
+    chats(&mut screen, refused).await;
+    kafei.off().await;
+    *kafei.keys.0.lock().unwrap() = None;
+    *fake.discord.who.lock().unwrap() = Some(("7".to_string(), "Anju".to_string()));
+    kafei.on().await;
+    let mut screen = Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+    let left = chats(&mut screen, waiting).await;
+    assert!(left.is_empty(), "somebody else can read it");
 }
 
 async fn list(screen: &mut Screen) -> Friends {
