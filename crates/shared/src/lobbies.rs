@@ -293,6 +293,8 @@ pub enum ToAstral {
     Closed {
         talk: u32,
     },
+    /// Hear `FromAstral::Friends` for as long as this line is open.
+    Friends,
 }
 
 #[cfg(test)]

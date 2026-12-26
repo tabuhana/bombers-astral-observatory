@@ -42,7 +42,7 @@ pub async fn back(
     Query(from): Query<FromDiscord>,
 ) -> Result<Response, Problem> {
     let Some(start) = from.state.and_then(|state| astral.leaving.take(&state)) else {
-        let late = "This sign-in ran out. Type cup on again.";
+        let late = "This sign-in ran out. Try again.";
         return Ok((StatusCode::BAD_REQUEST, late).into_response());
     };
     let port = start.port;

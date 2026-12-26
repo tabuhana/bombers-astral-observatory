@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use computer::{Cable, Computer, Is, Memory};
-use cup::{Act, Cup, Home, Keys, Program, my_page, page};
+use cup::{Act, Cup, Home, Keys, Program, Screen, my_page, page};
 use fake::Fake;
 use fake::buckets::DOT;
-use shared::{End, Heard, Lobby, Make, Play, Say, Status, Thing, To, Why};
+use serde_json::{Value, json};
+use shared::{End, Friends, Heard, Lobby, Make, News, Play, Say, Status, Thing, To, Why};
+use tokio::io::{AsyncWriteExt, BufReader, duplex};
 use tokio::time::{sleep, timeout};
 
 const NEW: &str = "Welcome to Bombers, Anju!";
@@ -705,4 +707,145 @@ async fn turns_on() {
         here: Arc::new(|| None),
     };
     assert_eq!(cup.on().await.unwrap(), BACK);
+}
+
+async fn shows(screen: &mut Screen) -> Option<News> {
+    let hear = timeout(Duration::from_secs(20), screen.hear());
+    hear.await.expect("heard nothing").unwrap()
+}
+
+async fn list(screen: &mut Screen) -> Friends {
+    match shows(screen).await {
+        Some(News::Friends(friends)) => friends,
+        other => panic!("not a list: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_screen_hears_of_friends_and_of_the_line() {
+    let fake = Fake::start().await;
+    let cable = Cable::to(&fake).await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    *fake.discord.who.lock().unwrap() = Some(("8".to_string(), "Kafei".to_string()));
+    let kafei = Computer::new(&cable.address);
+    kafei.on().await;
+    let open = async || Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+    let line = |connected| Some(News::Line { connected });
+
+    let mut screen = open().await;
+    assert_eq!(shows(&mut screen).await, line(true));
+    assert!(list(&mut screen).await.asking.is_empty());
+    let code = kafei.cup.friends().await.unwrap().code;
+    anju.cup.add(&code).await.unwrap();
+    assert_eq!(list(&mut screen).await.asking[0].name, "Anju");
+    kafei.cup.act(Act::Accept, "Anju").await.unwrap();
+    assert_eq!(list(&mut screen).await.online[0].name, "Anju");
+    let mut second = open().await;
+    assert_eq!(shows(&mut second).await, line(true));
+    assert_eq!(list(&mut second).await.online[0].name, "Anju");
+    drop(second);
+
+    cable.is(Is::Cut);
+    assert_eq!(shows(&mut screen).await, line(false));
+    anju.off().await;
+    let mut late = open().await;
+    assert_eq!(shows(&mut late).await, line(false));
+    assert_eq!(
+        list(&mut late).await.online[0].name,
+        "Anju",
+        "the last known"
+    );
+    cable.is(Is::In);
+    for screen in [&mut screen, &mut late] {
+        assert_eq!(shows(screen).await, line(true));
+        assert_eq!(list(screen).await.offline[0].name, "Anju");
+    }
+
+    kafei.off().await;
+    assert_eq!(shows(&mut screen).await, None);
+    assert!(Screen::open(&kafei.cup.home).await.unwrap().is_none());
+}
+
+/// What a screen is told while `cup` turns on, and whether it did. It answers each
+/// question with the next of `picks`, and closes when there is none.
+async fn signs_in(computer: &Computer, picks: &[Value]) -> (Vec<Value>, bool) {
+    let (mut types, hears) = duplex(1024);
+    let (sends, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let says = move |line: String| sends.send(line).unwrap();
+    let cup = computer.cup.clone();
+    let on = async move { cup.on_in_lines(BufReader::new(hears), &says).await };
+    let screen = async move {
+        let (mut all, mut picks) = (Vec::new(), picks.iter());
+        while let Some(line) = told.recv().await {
+            let line: Value = serde_json::from_str(&line).unwrap();
+            let asks = line["now"] == "name";
+            all.push(line);
+            if asks {
+                let Some(pick) = picks.next() else {
+                    drop(types);
+                    return all;
+                };
+                types
+                    .write_all(format!("{pick}\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+        }
+        all
+    };
+    let both = async { tokio::join!(screen, on) };
+    timeout(Duration::from_secs(20), both).await.unwrap()
+}
+
+#[tokio::test]
+async fn signing_in_from_a_screen() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    let (told, on) = signs_in(&computer, &[]).await;
+    assert!(!on, "on without a name");
+    assert_eq!(told.last().unwrap()["now"], "name");
+    assert_eq!(computer.is().await, None);
+
+    let picks = [
+        json!({"name": "A"}),
+        json!("?"),
+        json!({"name": "Innkeeper"}),
+    ];
+    let (told, on) = signs_in(&computer, &picks).await;
+    assert!(on);
+    assert_eq!(told[0]["now"], "browser");
+    let page = told[0]["address"].as_str().unwrap();
+    assert!(page.starts_with(&fake.url("/sign-in")), "{page}");
+    let first = json!({"now": "name", "suggested": "Anju", "why": null});
+    assert_eq!(told[1], first);
+    for again in &told[2..4] {
+        assert_eq!(again["why"], "A name has 3 to 32 characters.");
+    }
+    assert_eq!(
+        told[4],
+        json!({"now": "on", "name": "Innkeeper", "new": true})
+    );
+
+    let already = [json!({"now": "on", "name": "Innkeeper", "new": false})];
+    assert_eq!(signs_in(&computer, &[]).await, (already.to_vec(), true));
+    computer.off().await;
+    assert_eq!(signs_in(&computer, &[]).await, (already.to_vec(), true));
+}
+
+#[tokio::test]
+async fn a_screen_is_told_why_signing_in_did_not_work() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    fake.discord.says_no.store(true, Ordering::SeqCst);
+    let (told, on) = signs_in(&computer, &[]).await;
+    assert!(!on);
+    let no = json!({"now": "not", "why": "turned-down", "text": "Signing in didn't work."});
+    assert_eq!(told.last().unwrap(), &no);
+
+    fake.discord.says_no.store(false, Ordering::SeqCst);
+    computer.on().await;
+    computer.off().await;
+    let _stopped = fake.stop();
+    let away = json!({"now": "not", "why": "no-astral", "text": "Astral can't be reached."});
+    assert_eq!(signs_in(&computer, &[]).await, (vec![away], false));
 }

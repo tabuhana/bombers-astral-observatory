@@ -28,6 +28,7 @@ crates/astral/src/        a library, and `astral` over it
   one_use.rs              codes that work once
   connect.rs, online.rs   the open lines, and who is here
   friends.rs              asking, friends, blocks and status
+  news.rs                 tells whoever watches their friends what changed, by itself
   profile.rs              what people say about themselves, groups, and who sees what
   pictures.rs             putting up a picture, who gets it, and deleting it for good
   remake.rs               makes every picture again, without what else was in the file
@@ -43,6 +44,7 @@ crates/astral/src/        a library, and `astral` over it
 crates/astral/tests/      fake/ is a whole Astral with a pretend Discord and a pretend bucket
 crates/cup/src/           a library, and `cup` over it
   on.rs, off.rs           the commands
+  lines.rs                `cup on --lines`: the same for a screen, in lines of JSON
   sign_in.rs, browser.rs  signing in, and the browser coming back
   friends.rs              the friends commands
   status.rs               what friends see
@@ -54,7 +56,9 @@ crates/cup/src/           a library, and `cup` over it
   device.rs               what this computer is called, and what kind it is
   stay.rs                 the part that stays on. Only it connects
   line.rs                 the open line to Astral
+  programs.rs             whatever here hears from Astral by itself: the next two
   talks.rs                programs that play, and what brings them back after a drop
+  screens.rs              programs that show someone their friends
   astral.rs               what the part that stays on asks Astral for
   local.rs                how the commands talk to the part that stays on
   get.rs, unpack.rs       fetching from the library. Needs no `cup` that is on
@@ -107,6 +111,13 @@ crates/library/           `library`, which puts things up from the user's PC, an
   line in is a `Play` and every line out a `Heard`, until one side closes. The words are
   in `shared/src/lobbies.rs`. That pipe can also change friends and the profile, so
   whatever stands between it and a game's page passes on `Play` and nothing else.
+- A screen writes `"watch"` and gets a `News` on every line: whether Astral is there, and
+  the whole list of friends at first and whenever it's different. Astral compares each
+  list with the last one it sent and never sends the same again: that would say that
+  something happened which this person can't see. Whatever changes what a list shows calls
+  `news.tell` or `news.about`, after it's on disk.
+- `cup on --lines` is `cup on` for a screen. What it says is agreed with Bombers, as is
+  `News`: `../docs/features/friends-screen.md`. Closing what it reads from cancels it.
 - Astral holds who is in a lobby, who sits where and who hosts; the host's PC holds the
   game. Astral never looks inside what is said. No lobby is shown to anyone who isn't in
   it or asked to it.

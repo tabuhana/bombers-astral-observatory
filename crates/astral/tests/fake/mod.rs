@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use astral::{Astral, Discord, Places, Sites, Source, Store, keep_lobbies, keep_tidy, serve};
+use astral::{
+    Astral, Discord, Places, Sites, Source, Store, keep_lobbies, keep_news, keep_tidy, serve,
+};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Redirect;
@@ -117,6 +119,7 @@ impl Fake {
 
         runtime.spawn(keep_tidy(astral.clone()));
         runtime.spawn(keep_lobbies(astral.clone()));
+        runtime.spawn(keep_news(astral.clone()));
         let pages_of_bucket = buckets::pages(bucket.clone(), library.clone());
         runtime.spawn(async move { axum::serve(buckets, pages_of_bucket).await });
         let pages = pages(discord.clone());

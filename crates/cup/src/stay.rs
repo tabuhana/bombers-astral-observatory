@@ -16,7 +16,8 @@ use tokio::time::sleep;
 use crate::astral::Astral;
 use crate::line::Line;
 use crate::local::{self, Answer};
-use crate::talks::Talks;
+use crate::on::NotOn;
+use crate::programs::Programs;
 use crate::{Cup, Home, home, inherit};
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);
@@ -28,10 +29,18 @@ const LONGEST_WAIT_PLAYING: Duration = Duration::from_secs(4);
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Began {
-    On { name: String },
+    On {
+        name: String,
+    },
     Already,
     Refused,
-    Failed { why: String },
+    /// Astral can't be reached.
+    Away {
+        why: String,
+    },
+    Failed {
+        why: String,
+    },
 }
 
 /// Leaves a `cup` running behind this one, and says how it began.
@@ -82,6 +91,10 @@ pub async fn stay(home: &Home) -> Result<()> {
     let (door, line) = match begin(home, key).await {
         Ok((door, Some(line))) => (door, line),
         Ok((_, None)) => return report(&Began::Refused),
+        Err(error) if error.is::<NotOn>() => {
+            let why = error.root_cause().to_string();
+            return report(&Began::Away { why });
+        }
         Err(error) => {
             let why = format!("{error:#}");
             return report(&Began::Failed { why });
@@ -95,10 +108,10 @@ pub async fn stay(home: &Home) -> Result<()> {
         name,
         connected: true,
     });
-    let talks = Arc::new(Talks::default());
+    let programs = Arc::new(Programs::default());
     let off = tokio::select! {
-        off = local::answer(door, &now, &astral, &talks) => Some(off?),
-        () = keep(home, key, line, &now, &talks) => None,
+        off = local::answer(door, &now, &astral, &programs) => Some(off?),
+        () = keep(home, key, line, &now, &programs) => None,
     };
     // Off is only said once `cup on` would work again.
     drop(lock);
@@ -119,9 +132,9 @@ fn report(began: &Began) -> Result<()> {
 }
 
 /// Connects again whenever the line goes, until Astral refuses the key.
-async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, talks: &Talks) {
+async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, programs: &Programs) {
     loop {
-        line.hold(talks).await;
+        line.hold(programs).await;
         connected_is(false, now);
         let mut wait = FIRST_WAIT;
         line = loop {
@@ -130,7 +143,7 @@ async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, talks
                 Ok(Some(line)) => break line,
                 Ok(None) => return,
                 Err(_) => {
-                    let longest = match talks.play() {
+                    let longest = match programs.talks.play() {
                         true => LONGEST_WAIT_PLAYING,
                         false => LONGEST_WAIT,
                     };

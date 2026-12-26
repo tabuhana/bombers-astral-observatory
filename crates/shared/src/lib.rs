@@ -6,6 +6,7 @@ mod friends;
 mod library;
 mod lobbies;
 mod name;
+mod news;
 mod outbox;
 mod pictures;
 mod places;
@@ -29,6 +30,7 @@ pub use lobbies::{
     MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,
 };
 pub use name::good_name;
+pub use news::News;
 pub use outbox::Outbox;
 pub use pictures::{LARGEST_PICTURE, PICTURES, picture_type};
 pub use places::{Found, Look, PLACES, Place};
@@ -119,6 +121,9 @@ pub enum FromAstral {
         n: Option<u64>,
         heard: Heard,
     },
+    /// The whole list, once it was asked for with `ToAstral::Friends`, and again whenever
+    /// something in it is different.
+    Friends(Friends),
 }
 
 #[cfg(test)]

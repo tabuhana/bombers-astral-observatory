@@ -55,9 +55,13 @@ pub async fn edit(
     };
     let takes_off = matches!(edit, Edit::Clear { .. });
     let me = session.person.id;
-    let went = astral.store.edit(me, edit, place).await?;
+    let went = astral.store.edit(me.clone(), edit, place).await?;
     if takes_off {
         astral.pictures.tidy_soon();
+    }
+    // Who sees their picture may be different now.
+    if went == Edited::Done {
+        astral.news.about(&me);
     }
     Ok(Json(went))
 }
@@ -267,6 +271,7 @@ fn members(db: &Connection, me: &str, group: &str) -> Result<Vec<Other>> {
             name: row.get(1)?,
             since: row.get(2)?,
             status: None,
+            picture: None,
         })
     })?;
     Ok(members.collect::<rusqlite::Result<_>>()?)

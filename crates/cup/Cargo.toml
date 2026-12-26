@@ -22,7 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
 sha2.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 url.workspace = true
 zip.workspace = true
 
@@ -35,7 +35,7 @@ astral = { path = "../astral" }
 axum.workspace = true
 bucket.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-std", "test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 # Started by hand, to try a game against the real thing.
 [[test]]

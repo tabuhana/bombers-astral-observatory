@@ -8,6 +8,7 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand};
 use cup::{Act, Cup, Get, Home, SystemKeys, get, here, my_page, page, stay};
 use shared::{BANNER, LIBRARY_KEY, PICTURE, Status, THINGS, Thing};
+use tokio::io::{BufReader, stdin};
 
 #[derive(Parser)]
 #[command(version, about = "Connects this computer to your friends on Bombers")]
@@ -19,7 +20,11 @@ struct Args {
 #[derive(Subcommand)]
 enum Command {
     /// Connect, and stay connected until `cup off`
-    On,
+    On {
+        /// For Bombers: says and asks everything in lines of JSON
+        #[arg(long, hide = true)]
+        lines: bool,
+    },
     /// Disconnect. You stay signed in
     Off,
     /// Your friends, who is online, and who is asking
@@ -167,14 +172,15 @@ async fn main() -> ExitCode {
 
 async fn fetch(asked: &Get) -> Result<bool> {
     let home = Home::find()?;
-    let tell = |told| {
-        let line = serde_json::to_string(&told).expect("only words and numbers");
-        // Nobody reads it any more, so nobody waits for the rest either.
-        if writeln!(std::io::stdout(), "{line}").is_err() {
-            std::process::exit(1);
-        }
-    };
+    let tell = |told| print(serde_json::to_string(&told).expect("only words and numbers"));
     Ok(get(&home, &library_key(), asked, &tell).await)
+}
+
+fn print(line: String) {
+    // Nobody reads it any more, so nobody waits for the rest either.
+    if writeln!(std::io::stdout(), "{line}").is_err() {
+        std::process::exit(1);
+    }
 }
 
 /// Only a `cup` made for trying things takes another key than the one built in.
@@ -198,7 +204,12 @@ async fn run(command: Command) -> Result<()> {
         here: Arc::new(here),
     };
     let said = match command {
-        Command::On => cup.on().await?,
+        Command::On { lines: false } => cup.on().await?,
+        Command::On { lines: true } => {
+            let on = cup.on_in_lines(BufReader::new(stdin()), &print).await;
+            // Whoever is reading what's typed would hold up a usual end.
+            std::process::exit(i32::from(!on));
+        }
         Command::Off => cup.off().await?,
         Command::Friends => page(&cup.friends().await?),
         Command::Status { status } => cup.status(status).await?,

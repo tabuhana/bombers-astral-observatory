@@ -61,6 +61,7 @@ impl Cup {
             name: someone.name,
             since: someone.joined,
             status: None,
+            picture: None,
         });
         let nobody = format!("{nobody} {}.", name.trim());
         self.pick(people.collect(), name, nobody).await

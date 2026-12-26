@@ -1,44 +1,114 @@
+use std::fmt;
 use std::sync::Arc;
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Serialize;
 use tokio::task::spawn_blocking;
 
 use crate::local::{Answer, Ask, ask};
+use crate::name::Typed;
 use crate::stay::{Began, start};
 use crate::{Cup, Keys};
+
+/// `cup` is on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct On {
+    pub name: String,
+    pub how: How,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum How {
+    New,
+    Back,
+    Already,
+    /// On already, and without a line to Astral right now.
+    Trying,
+}
+
+/// Why it isn't, when that's something people run into.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotOn {
+    /// Nobody signed in for ten minutes.
+    Nobody,
+    TurnedDown,
+    NoAstral,
+}
+
+impl fmt::Display for NotOn {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Nobody => "Nobody signed in",
+            Self::TurnedDown => "Signing in didn't work",
+            Self::NoAstral => "Astral can't be reached",
+        })
+    }
+}
+
+/// Whoever is signing in, at a terminal or a screen.
+pub(crate) trait Guest {
+    /// This page is open in their browser.
+    fn browser(&self, page: &str);
+    /// What they want to be called, or None for the suggested name. `why` is what was
+    /// wrong with the last one.
+    async fn name(&self, suggested: Option<&str>, why: Option<&str>) -> Result<Option<String>>;
+}
 
 impl Cup {
     /// Turns `cup` on, signing in first when that's needed. Says how it went.
     pub async fn on(&self) -> Result<String> {
-        if let Some(Answer::On { name, connected }) = ask(&self.home, &Ask::Who).await? {
-            return Ok(match connected {
-                true => format!("You're already connected, {name}."),
-                false => format!("Astral can't be reached right now, {name}. Still trying."),
-            });
+        let On { name, how } = self.on_with(&Typed(self)).await.map_err(|error| {
+            match error.downcast_ref::<NotOn>() {
+                Some(not @ (NotOn::Nobody | NotOn::TurnedDown)) => {
+                    anyhow!("{not}. Type cup on to try again.")
+                }
+                _ => error,
+            }
+        })?;
+        Ok(match how {
+            How::New => format!("Welcome to Bombers, {name}!"),
+            How::Back => format!("Welcome back, {name}!"),
+            How::Already => format!("You're already connected, {name}."),
+            How::Trying => format!("Astral can't be reached right now, {name}. Still trying."),
+        })
+    }
+
+    pub(crate) async fn on_with(&self, guest: &impl Guest) -> Result<On> {
+        if let Some(on) = self.already().await? {
+            return Ok(on);
         }
         if let Some(key) = self.keys(|keys| keys.load()).await?
-            && let Some(said) = self.begin(&key, "Welcome back").await?
+            && let Some(on) = self.begin(&key, How::Back).await?
         {
-            return Ok(said);
+            return Ok(on);
         }
-        let (key, new) = self.sign_in().await?;
+        let (key, new) = self.sign_in(guest).await?;
         let save = key.clone();
         self.keys(move |keys| keys.save(&save)).await?;
-        let welcome = if new {
-            "Welcome to Bombers"
-        } else {
-            "Welcome back"
+        let how = if new { How::New } else { How::Back };
+        let on = self.begin(&key, how).await?;
+        on.context("Astral didn't accept the sign-in it just gave")
+    }
+
+    async fn already(&self) -> Result<Option<On>> {
+        let Some(Answer::On { name, connected }) = ask(&self.home, &Ask::Who).await? else {
+            return Ok(None);
         };
-        let began = self.begin(&key, welcome).await?;
-        began.ok_or_else(|| anyhow!("Astral didn't accept the sign-in it just gave"))
+        let how = if connected { How::Already } else { How::Trying };
+        Ok(Some(On { name, how }))
     }
 
     /// None when Astral doesn't accept the key.
-    async fn begin(&self, key: &str, welcome: &str) -> Result<Option<String>> {
+    async fn begin(&self, key: &str, how: How) -> Result<Option<On>> {
         match start(self, key).await? {
-            Began::On { name } => Ok(Some(format!("{welcome}, {name}!"))),
-            Began::Already => Ok(Some("You're already connected.".to_string())),
+            Began::On { name } => Ok(Some(On { name, how })),
+            Began::Already => {
+                let on = self.already().await?;
+                Ok(Some(on.context("cup is being turned on already")?))
+            }
             Began::Refused => Ok(None),
+            Began::Away { why } => Err(anyhow!(why).context(NotOn::NoAstral)),
             Began::Failed { why } => bail!("{why}"),
         }
     }

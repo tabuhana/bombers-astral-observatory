@@ -4,18 +4,25 @@ use anyhow::Result;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
-use shared::{Change, Changed, Friends, Other, Status, friend_code};
+use rusqlite::{
+    Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
+};
+use shared::{Change, Changed, Friends, Other, PICTURE, Status, friend_code};
 
 use crate::app::Astral;
 use crate::problem::Problem;
+use crate::profile::SHOWN;
 use crate::store::{Session, Store, now};
 
 pub async fn list(
     State(astral): State<Arc<Astral>>,
     session: Session,
 ) -> Result<Json<Friends>, Problem> {
-    let (mut friends, everyone) = astral.store.friends(session.person.id).await?;
+    Ok(Json(friends_of(&astral, session.person.id).await?))
+}
+
+pub(crate) async fn friends_of(astral: &Astral, me: String) -> Result<Friends> {
+    let (mut friends, everyone) = astral.store.friends(me).await?;
     for (mut friend, status) in everyone {
         // Hidden and not here have to look the same.
         if status != Status::Offline && astral.online.has(&friend.id) {
@@ -25,7 +32,7 @@ pub async fn list(
             friends.offline.push(friend);
         }
     }
-    Ok(Json(friends))
+    Ok(friends)
 }
 
 pub async fn status(
@@ -33,7 +40,9 @@ pub async fn status(
     session: Session,
     Json(status): Json<Status>,
 ) -> Result<StatusCode, Problem> {
-    astral.store.show(session.person.id, status).await?;
+    let me = session.person.id;
+    astral.store.show(me.clone(), status).await?;
+    astral.news.about(&me);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -43,15 +52,18 @@ pub async fn change(
     Json(change): Json<Change>,
 ) -> Result<Json<Changed>, Problem> {
     let me = session.person.id;
-    let other = match &change {
-        Change::Remove { id } | Change::Block { id } | Change::Unblock { id } => Some(id.clone()),
-        _ => None,
-    };
-    let went = astral.store.change(me.clone(), change).await?;
-    // It can change which lobbies they're asked to.
+    let parts = matches!(
+        change,
+        Change::Remove { .. } | Change::Block { .. } | Change::Unblock { .. }
+    );
+    let (went, other) = astral.store.change(me.clone(), change).await?;
     if let Some(other) = other {
-        astral.lobbies.yours(&me).await?;
-        astral.lobbies.yours(&other).await?;
+        astral.news.tell(&[&me, &other]);
+        // It can change which lobbies they're asked to.
+        if parts {
+            astral.lobbies.yours(&me).await?;
+            astral.lobbies.yours(&other).await?;
+        }
     }
     Ok(Json(went))
 }
@@ -77,10 +89,16 @@ impl Store {
             let everyone = others(
                 &db,
                 &me,
-                "SELECT friend AS id, since FROM friends WHERE person = ?1",
+                &format!(
+                    "SELECT friend AS id, since, (
+                         SELECT text FROM profile
+                         WHERE person = friend AND what = '{PICTURE}' AND {SHOWN}
+                     ) AS picture FROM friends WHERE person = ?1"
+                ),
             )?;
             let only = |who| -> Result<Vec<Other>> {
-                let others = others(&db, &me, who)?;
+                let who = format!("SELECT id, since, NULL AS picture FROM ({who})");
+                let others = others(&db, &me, &who)?;
                 Ok(others.into_iter().map(|(other, _)| other).collect())
             };
             let friends = Friends {
@@ -100,10 +118,29 @@ impl Store {
         .await
     }
 
+    pub(crate) async fn friend_ids(&self, me: String) -> Result<Vec<String>> {
+        self.with(move |db| {
+            let friends = "SELECT friend FROM friends WHERE person = ?1";
+            let mut rows = db.prepare_cached(friends)?;
+            let friends = rows.query_map([&me], |row| row.get(0))?;
+            Ok(friends.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
     /// Looks and changes in one step, so two people can't get in between each other.
-    async fn change(&self, me: String, change: Change) -> Result<Changed> {
+    /// Also says who the other one is.
+    async fn change(&self, me: String, change: Change) -> Result<(Changed, Option<String>)> {
         self.with(move |db| {
             let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let other = match &change {
+                Change::Add { code } => whose(&turn, code)?.map(|(id, _)| id),
+                Change::Accept { id }
+                | Change::Decline { id }
+                | Change::Remove { id }
+                | Change::Block { id }
+                | Change::Unblock { id } => Some(id.clone()),
+            };
             let went = match change {
                 Change::Add { code } => add(&turn, &me, &code)?,
                 Change::Accept { id } => {
@@ -125,22 +162,23 @@ impl Store {
                 }
             };
             turn.commit()?;
-            Ok(went)
+            Ok((went, other))
         })
         .await
     }
 }
 
-fn add(turn: &Transaction, me: &str, code: &str) -> Result<Changed> {
+fn whose(turn: &Transaction, code: &str) -> Result<Option<(String, String)>> {
     let Some(code) = friend_code(code) else {
-        return Ok(Changed::NoSuchCode);
+        return Ok(None);
     };
-    let whose = turn.query_row(
-        "SELECT id, name FROM people WHERE code = ?1",
-        [code],
-        |row| Ok((row.get::<_, String>(0)?, row.get(1)?)),
-    );
-    let Some((id, name)) = whose.optional()? else {
+    let whose = "SELECT id, name FROM people WHERE code = ?1";
+    let whose = turn.query_row(whose, [code], |row| Ok((row.get(0)?, row.get(1)?)));
+    Ok(whose.optional()?)
+}
+
+fn add(turn: &Transaction, me: &str, code: &str) -> Result<Changed> {
+    let Some((id, name)) = whose(turn, code)? else {
         return Ok(Changed::NoSuchCode);
     };
     if id == me {
@@ -227,16 +265,20 @@ pub(crate) fn blocks(db: &Connection, person: &str, blocked: &str) -> Result<boo
 
 fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<(Other, Status)>> {
     let mut rows = db.prepare_cached(&format!(
-        "SELECT people.id, people.name, who.since, people.status FROM ({who}) AS who
+        "SELECT people.id, people.name, who.since, people.status, who.picture
+         FROM ({who}) AS who
          JOIN people ON people.id = who.id
          ORDER BY people.name COLLATE NOCASE, who.since, people.id"
     ))?;
-    let others = rows.query_map([me], |row| {
+    // Only the one with pictures asks for it twice.
+    let of = vec![me; rows.parameter_count()];
+    let others = rows.query_map(params_from_iter(of), |row| {
         let other = Other {
             id: row.get(0)?,
             name: row.get(1)?,
             since: row.get(2)?,
             status: None,
+            picture: row.get(4)?,
         };
         Ok((other, row.get::<_, String>(3)?))
     })?;

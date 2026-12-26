@@ -126,6 +126,8 @@ impl Lobbies {
                 self.back(line, talk, lobby, had).await?;
             }
             ToAstral::Closed { talk } => self.close(line, talk).await?,
+            // The line itself sees to these.
+            ToAstral::Friends => {}
         }
         Ok(())
     }

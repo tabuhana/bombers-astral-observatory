@@ -33,7 +33,7 @@ async fn answer(mut visit: TcpStream) -> std::io::Result<Option<Back>> {
     let (status, words) = match back {
         Some(_) => (
             "200 OK",
-            "You can close this tab and go back to where you typed cup on.",
+            "You can close this tab and go back to where you were.",
         ),
         None => ("404 Not Found", "Nothing here."),
     };

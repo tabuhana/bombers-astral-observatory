@@ -46,7 +46,7 @@ impl Astral {
         let friends = self.friends.clone();
         let profile = self.profile.clone();
         Ok(match ask {
-            Ask::Who | Ask::Off | Ask::Play => Answer::Off,
+            Ask::Who | Ask::Off | Ask::Play | Ask::Watch => Answer::Off,
             Ask::Friends => Answer::Friends(self.send(self.http.get(friends)).await?),
             Ask::Change(change) => {
                 Answer::Changed(self.send(self.http.post(friends).json(&change)).await?)

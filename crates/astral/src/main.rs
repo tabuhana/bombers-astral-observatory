@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use astral::{Astral, Places, Settings, Source, Store, keep_lobbies, keep_tidy, serve};
+use astral::{Astral, Places, Settings, Source, Store, keep_lobbies, keep_news, keep_tidy, serve};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -42,5 +42,6 @@ async fn run() -> Result<()> {
     let astral = Arc::new(astral);
     tokio::spawn(keep_tidy(astral.clone()));
     tokio::spawn(keep_lobbies(astral.clone()));
+    tokio::spawn(keep_news(astral.clone()));
     serve(door, astral).await
 }

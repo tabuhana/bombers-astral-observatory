@@ -8,7 +8,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use shared::FromAstral;
+use shared::{FromAstral, ToAstral};
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
@@ -27,7 +27,9 @@ pub async fn connect(
 ) -> Response {
     line.max_message_size(LONGEST)
         .on_upgrade(async move |line| {
-            let _here = astral.online.arrive(&session.person.id);
+            let me = &session.person.id;
+            let here = astral.online.arrive(me);
+            astral.news.about(me);
             let out = Arc::new(Out::default());
             let name = session.person.name.clone();
             out.sure(text(&FromAstral::Hello { name }));
@@ -37,10 +39,13 @@ pub async fn connect(
             // An error here is a line that broke, which is how most of them end.
             let broke = tokio::select! {
                 _ = send(sends, &out, &plays, &astral.pace) => None,
-                heard = hear(hears, &mut programs, &plays, &astral) => heard.err(),
+                heard = hear(hears, &mut programs, (me, &out), &plays, &astral) => heard.err(),
                 () = until_signed_out(&session, &astral) => None,
             };
+            astral.news.forget(me, &out);
             let left = astral.lobbies.hang_up(programs).await;
+            drop(here);
+            astral.news.about(me);
             for error in broke.into_iter().chain(left.err()) {
                 eprintln!("line: {error:#}");
             }
@@ -95,10 +100,12 @@ async fn send(
 async fn hear(
     mut line: SplitStream<WebSocket>,
     programs: &mut Line,
+    (me, out): (&str, &Arc<Out>),
     plays: &Plays,
     astral: &Astral,
 ) -> Result<()> {
     let mut flow = Flow::new(Instant::now());
+    let mut told = false;
     loop {
         // A sleeping laptop never hangs up.
         let gone = plays.pick(astral.pace.gone_playing, astral.pace.gone);
@@ -114,9 +121,16 @@ async fn hear(
             sleep(wait).await;
         }
         // From a newer `cup`, or not from one at all.
-        if let Ok(said) = serde_json::from_str(&said) {
-            astral.lobbies.hear(programs, said).await?;
-            plays.set(programs.plays());
+        match serde_json::from_str(&said) {
+            Ok(ToAstral::Friends) if !told => {
+                told = true;
+                astral.news.watch(me, out.clone());
+            }
+            Ok(said) => {
+                astral.lobbies.hear(programs, said).await?;
+                plays.set(programs.plays());
+            }
+            Err(_) => {}
         }
     }
 }

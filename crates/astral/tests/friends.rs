@@ -2,11 +2,19 @@
 
 mod fake;
 
+use std::time::Duration;
+
 use astral::Limit;
 use fake::Fake;
+use fake::buckets::DOT;
+use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Response, StatusCode};
-use reqwest_websocket::{Upgrade, WebSocket};
-use shared::{CONNECT, Change, Changed, Device, FRIENDS, Friends, Kind, Other, STATUS, Status};
+use reqwest_websocket::{Message, Upgrade, WebSocket};
+use shared::{
+    CONNECT, Change, Changed, Device, Edit, FRIENDS, Friends, FromAstral, Kind, Other, PICTURE,
+    PICTURES, PROFILE, STATUS, Shown, Status, ToAstral,
+};
+use tokio::time::timeout;
 
 struct Someone<'a> {
     fake: &'a Fake,
@@ -51,6 +59,19 @@ impl<'a> Someone<'a> {
         answer.into_websocket().await.unwrap()
     }
 
+    async fn watches(&self) -> Watching {
+        let mut line = self.is_on().await;
+        let asks = serde_json::to_string(&ToAstral::Friends).unwrap();
+        line.send(Message::Text(asks)).await.unwrap();
+        Watching(line)
+    }
+
+    async fn edits(&self, edit: Edit) {
+        let asked = Client::new().post(self.fake.url(PROFILE)).json(&edit);
+        let answer = asked.bearer_auth(&self.key).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+    }
+
     async fn adds(&self, other: &Someone<'_>) -> Changed {
         let code = other.sees().await.code;
         self.does(Change::Add { code }).await
@@ -58,6 +79,25 @@ impl<'a> Someone<'a> {
 
     fn id(&self) -> String {
         self.id.clone()
+    }
+}
+
+/// Someone who is told of their friends without asking again.
+struct Watching(WebSocket);
+
+impl Watching {
+    async fn next(&mut self) -> Friends {
+        let next = async {
+            loop {
+                let Message::Text(said) = self.0.next().await.unwrap().unwrap() else {
+                    continue;
+                };
+                if let FromAstral::Friends(friends) = serde_json::from_str(&said).unwrap() {
+                    return friends;
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), next).await.unwrap()
     }
 }
 
@@ -408,4 +448,107 @@ async fn friends_are_only_for_someone_signed_in() {
     let change = Client::new().post(&door).json(&Change::Block { id });
     let answer = change.bearer_auth("guess").send().await.unwrap();
     assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_friend_coming_and_going_is_told_by_itself() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let mut his = kafei.watches().await;
+    assert_eq!(names(&his.next().await.offline), ["Anju"]);
+
+    let hers = anju.is_on().await;
+    assert_eq!(his.next().await.online[0].status, Some(Status::Online));
+    anju.shows(Status::Away).await;
+    assert_eq!(his.next().await.online[0].status, Some(Status::Away));
+    drop(hers);
+    assert_eq!(names(&his.next().await.offline), ["Anju"]);
+}
+
+#[tokio::test]
+async fn nothing_is_told_that_gives_away_someone_hidden() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let mut hers = anju.watches().await;
+    hers.next().await;
+    let mut his = kafei.watches().await;
+    his.next().await;
+    assert_eq!(names(&hers.next().await.online), ["Kafei"]);
+
+    anju.shows(Status::Offline).await;
+    assert_eq!(names(&his.next().await.offline), ["Anju"]);
+    assert_eq!(hers.next().await.status, Status::Offline, "her other PCs");
+    let again = anju.is_on().await;
+    drop(hers);
+    drop(again);
+    anju.is_on().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let cremia = Someone::new(&fake, "Cremia").await;
+    cremia.adds(&kafei).await;
+    assert_eq!(names(&his.next().await.asking), ["Cremia"], "told of Anju");
+}
+
+#[tokio::test]
+async fn asking_yes_and_no_longer_are_told_and_a_block_is_not() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let kafei = Someone::new(&fake, "Kafei").await;
+    let (mut hers, mut his) = (anju.watches().await, kafei.watches().await);
+    hers.next().await;
+    his.next().await;
+
+    anju.adds(&kafei).await;
+    assert_eq!(names(&his.next().await.asking), ["Anju"]);
+    assert_eq!(names(&hers.next().await.asked), ["Kafei"]);
+    kafei.does(Change::Accept { id: anju.id() }).await;
+    assert_eq!(names(&hers.next().await.online), ["Kafei"]);
+    assert_eq!(names(&his.next().await.online), ["Anju"]);
+
+    kafei.does(Change::Block { id: anju.id() }).await;
+    assert_eq!(names(&his.next().await.blocked), ["Anju"]);
+    let left = hers.next().await;
+    assert!(left.online.is_empty() && left.offline.is_empty());
+    anju.adds(&kafei).await;
+    assert_eq!(names(&hers.next().await.asked), ["Kafei"]);
+    anju.does(Change::Remove { id: kafei.id() }).await;
+    kafei.does(Change::Unblock { id: anju.id() }).await;
+    let now = his.next().await;
+    assert!(
+        now.blocked.is_empty() && now.asking.is_empty(),
+        "heard her ask"
+    );
+}
+
+#[tokio::test]
+async fn a_face_is_in_the_list_of_friends_who_may_see_it() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let cremia = Someone::new(&fake, "Cremia").await;
+    anju.adds(&cremia).await;
+    let mut his = kafei.watches().await;
+    assert_eq!(his.next().await.offline[0].picture, None);
+
+    let put = Client::new().put(fake.url(&format!("{PICTURES}/{PICTURE}")));
+    let put = put.bearer_auth(&anju.key).body(DOT).send().await.unwrap();
+    assert_eq!(put.status(), StatusCode::OK);
+    let version = his.next().await.offline[0].picture.clone().unwrap();
+    let see = format!("{PICTURES}/{}/{version}", anju.id);
+    let see = Client::new().get(fake.url(&see)).bearer_auth(&kafei.key);
+    assert_eq!(see.send().await.unwrap().status(), StatusCode::OK);
+    assert_eq!(cremia.sees().await.asking[0].picture, None, "only asked");
+
+    let show = |groups: &[&str]| Edit::Show {
+        what: PICTURE.to_string(),
+        to: Shown {
+            everyone: false,
+            groups: groups.iter().map(|group| group.to_string()).collect(),
+        },
+    };
+    anju.edits(show(&[])).await;
+    assert_eq!(his.next().await.offline[0].picture, None);
+    let friends = vec![kafei.id()];
+    let group = "close".to_string();
+    anju.edits(Edit::Join { group, friends }).await;
+    anju.edits(show(&["close"])).await;
+    assert_eq!(his.next().await.offline[0].picture, Some(version));
 }

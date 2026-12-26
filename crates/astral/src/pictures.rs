@@ -104,8 +104,9 @@ pub async fn put(
         astral.store.measured(file, 0).await?;
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     }
-    astral.store.hang(me, thing, version, file).await?;
+    astral.store.hang(me.clone(), thing, version, file).await?;
     pictures.tidy_soon();
+    astral.news.about(&me);
     Ok(Ok(Json(Edited::Done)))
 }
 

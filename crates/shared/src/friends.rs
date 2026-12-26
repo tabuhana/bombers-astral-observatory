@@ -31,6 +31,9 @@ pub struct Other {
     /// Only for a friend who is online.
     #[serde(default)]
     pub status: Option<Status>,
+    /// The version of a friend's picture, when they have one and show it to whoever asks.
+    #[serde(default)]
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

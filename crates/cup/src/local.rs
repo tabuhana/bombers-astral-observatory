@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
     Change, Changed, Decide, Decided, Edit, Edited, Everyone, Found, Friends, Heard, Look, Mine,
-    Play, Space, Status, Theirs,
+    News, Outbox, Play, Space, Status, Theirs,
 };
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -24,6 +24,7 @@ use tokio::time::timeout;
 
 use crate::Home;
 use crate::astral::Astral;
+use crate::programs::Programs;
 use crate::talks::Talks;
 
 const LONGEST: u64 = 1024 * 1024;
@@ -52,6 +53,8 @@ pub enum Ask {
     /// From here on every line in is a `Play` and every line out a `Heard`, until either
     /// side closes.
     Play,
+    /// From here on every line out is a `News`, until either side closes.
+    Watch,
     /// Puts a file on this computer on your profile.
     Picture {
         what: String,
@@ -153,6 +156,26 @@ impl Program {
     }
 }
 
+/// A program that shows someone their friends.
+pub struct Screen(BufReader<Stream>);
+
+impl Screen {
+    /// None when `cup` is off.
+    pub async fn open(home: &Home) -> Result<Option<Self>> {
+        let Some(talk) = reach(home).await? else {
+            return Ok(None);
+        };
+        say(&talk, &Ask::Watch).await?;
+        Ok(Some(Self(BufReader::new(talk))))
+    }
+
+    /// None when `cup` was turned off. Giving up halfway loses a line, so let it wait.
+    pub async fn hear(&mut self) -> Result<Option<News>> {
+        let line = read(&mut self.0).await?;
+        Ok(line.map(|line| serde_json::from_str(&line)).transpose()?)
+    }
+}
+
 /// None when `cup` is off.
 pub async fn ask(home: &Home, ask: &Ask) -> Result<Option<Answer>> {
     let Some(talk) = reach(home).await? else {
@@ -183,7 +206,7 @@ pub async fn answer(
     door: Listener,
     now: &Mutex<Answer>,
     astral: &Astral,
-    talks: &Arc<Talks>,
+    programs: &Arc<Programs>,
 ) -> Result<Stream> {
     loop {
         let talk = door.accept().await?;
@@ -195,8 +218,19 @@ pub async fn answer(
         match asked.and_then(|line| serde_json::from_str(&line).ok()) {
             Some(Ask::Off) => return Ok(talk),
             Some(Ask::Play) => {
-                let talks = talks.clone();
-                tokio::spawn(async move { play(&talk, &early, &talks).await });
+                let programs = programs.clone();
+                tokio::spawn(async move { play(&talk, &early, &programs.talks).await });
+            }
+            Some(Ask::Watch) => {
+                let programs = programs.clone();
+                tokio::spawn(async move {
+                    let (number, shows) = programs.screens.open();
+                    tokio::select! {
+                        () = closed(&talk) => {}
+                        () = pass_on(&talk, &shows) => {}
+                    }
+                    programs.screens.close(number);
+                });
             }
             Some(Ask::Who) => {
                 let now = now.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -229,18 +263,24 @@ async fn play(talk: &Stream, early: &[u8], talks: &Talks) {
             }
         }
     };
-    let tells = async {
-        while let Some(line) = hears.next().await {
-            if write(talk, &line).await.is_err() {
-                return;
-            }
-        }
-    };
     tokio::select! {
         () = asks => {}
-        () = tells => {}
+        () = pass_on(talk, &hears) => {}
     }
     talks.close(number);
+}
+
+async fn pass_on<K: PartialEq>(talk: &Stream, waiting: &Outbox<K>) {
+    while let Some(line) = waiting.next().await {
+        if write(talk, &line).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn closed(talk: &Stream) {
+    let mut said = BufReader::new(talk);
+    while matches!(read(&mut said).await, Ok(Some(_))) {}
 }
 
 pub async fn say(talk: &Stream, what: &impl Serialize) -> Result<()> {

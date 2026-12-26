@@ -9,7 +9,9 @@ use shared::{CONNECT, FromAstral};
 use tokio::time::timeout;
 use url::Url;
 
-use crate::talks::{Talks, ToSend};
+use crate::on::NotOn;
+use crate::programs::Programs;
+use crate::talks::ToSend;
 
 const WAIT: Duration = Duration::from_secs(15);
 // Astral makes a sound every 25 seconds.
@@ -29,19 +31,19 @@ impl Line {
         timeout(WAIT, reach(astral, key))
             .await
             .unwrap_or_else(|late| Err(late.into()))
-            .context("Astral can't be reached")
+            .context(NotOn::NoAstral)
     }
 
     /// Returns when the line is gone.
-    pub async fn hold(self, talks: &Talks) {
+    pub async fn hold(self, programs: &Programs) {
         let (sends, hears) = self.socket.split();
         let out = Arc::new(ToSend::default());
-        talks.connected(out.clone());
+        programs.connected(out.clone());
         tokio::select! {
             () = send(sends, &out) => {}
-            () = until_silent(hears, talks) => {}
+            () = until_silent(hears, programs) => {}
         }
-        talks.disconnected();
+        programs.disconnected();
     }
 }
 
@@ -67,10 +69,13 @@ async fn reach(astral: &Url, key: &str) -> Result<Option<Line>> {
 // Hearing is also what answers Astral when it checks the line.
 async fn until_silent<E>(
     mut socket: impl Stream<Item = Result<Message, E>> + Unpin,
-    talks: &Talks,
+    programs: &Programs,
 ) {
     loop {
-        let silent = if talks.play() { SILENT_PLAYING } else { SILENT };
+        let silent = match programs.talks.play() {
+            true => SILENT_PLAYING,
+            false => SILENT,
+        };
         let Ok(Some(Ok(said))) = timeout(silent, socket.next()).await else {
             return;
         };
@@ -78,7 +83,7 @@ async fn until_silent<E>(
         if let Message::Text(said) = said
             && let Ok(said) = serde_json::from_str(&said)
         {
-            talks.heard(said);
+            programs.heard(said);
         }
     }
 }
@@ -105,7 +110,7 @@ mod tests {
             Ok::<_, ()>(Message::Ping(Default::default()))
         });
         let socket = std::pin::pin!(sounds.chain(stream::pending()));
-        until_silent(socket, &Talks::default()).await;
+        until_silent(socket, &Programs::default()).await;
 
         assert_eq!(began.elapsed().as_secs(), (SILENT * 5 / 2).as_secs());
     }

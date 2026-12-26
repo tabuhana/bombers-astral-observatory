@@ -24,6 +24,7 @@ use crate::library::{self, Library};
 use crate::limit::{Limit, limit};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
+use crate::news::News;
 use crate::one_use::OneUse;
 use crate::online::Online;
 use crate::pictures::{self, Pictures};
@@ -55,6 +56,7 @@ pub struct Astral {
     pub(crate) pictures: Pictures,
     pub(crate) library: Library,
     pub(crate) lobbies: Lobbies,
+    pub(crate) news: News,
     pub(crate) pace: Pace,
 }
 
@@ -101,6 +103,7 @@ impl Astral {
             pictures: Pictures::new(None),
             library: Library::new(None),
             lobbies: Lobbies::new(store.clone()),
+            news: News::default(),
             store,
             discord,
             online: Online::default(),
