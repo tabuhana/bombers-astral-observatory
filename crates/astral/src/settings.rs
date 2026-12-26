@@ -108,6 +108,16 @@ impl Settings {
     }
 }
 
+/// Only the pictures, for a command that needs none of the rest.
+pub fn pictures_bucket(get: impl Fn(&str) -> Option<String>) -> Result<Option<Bucket>> {
+    let mut wrong = Vec::new();
+    let pictures = kept(PICTURES, get, &mut wrong);
+    if !wrong.is_empty() {
+        bail!(wrong.join("\n"));
+    }
+    open(&pictures)
+}
+
 fn open(kept: &Option<Kept>) -> Result<Option<Bucket>> {
     let bucket = kept.clone();
     bucket

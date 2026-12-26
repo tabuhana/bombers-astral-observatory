@@ -14,6 +14,7 @@ use shared::{
 };
 
 use crate::friends::are_friends;
+use crate::message_pictures::{picture_of, put_in, waits};
 use crate::seal::Seal;
 use crate::space::{no_room, space};
 use crate::store::{Store, whole};
@@ -99,13 +100,18 @@ impl Kept {
     fn message(self, db: &Connection, seal: &Seal) -> Result<Message> {
         let answers = self.reply.map(|at| find(db, self.chat, at)).transpose()?;
         let reply = match answers.flatten() {
-            Some(to) => Some(Reply::to(to.at, &to.writer, to.words(seal)?.as_deref())),
+            Some(to) => {
+                let picture = picture_of(db, to.chat, to.at)?;
+                let words = to.words(seal)?;
+                Some(Reply::to(to.at, &to.writer, words.as_deref(), picture))
+            }
             None => None,
         };
         let reactions = self.reactions(seal)?;
         Ok(Message {
             at: self.at,
             words: self.words(seal)?,
+            picture: picture_of(db, self.chat, self.at)?,
             by: self.writer,
             mark: self.mark,
             changed: self.changed,
@@ -136,7 +142,7 @@ fn pair(one: &str, other: &str) -> String {
     }
 }
 
-fn chat_of(db: &Connection, one: &str, other: &str) -> Result<Option<i64>> {
+pub fn chat_of(db: &Connection, one: &str, other: &str) -> Result<Option<i64>> {
     let chat = "SELECT id FROM chats WHERE pair = ?1";
     let mut chat = db.prepare_cached(chat)?;
     let chat = chat.query_row([pair(one, other)], |row| row.get(0));
@@ -151,11 +157,11 @@ fn find(db: &Connection, chat: i64, at: u64) -> Result<Option<Kept>> {
         .optional()?)
 }
 
-/// The words as they're kept, or what's wrong with them.
-fn good_words(typed: &str) -> Result<String, String> {
+/// The words as they're kept, or what's wrong with them. A picture needs none.
+fn good_words(typed: &str, picture: bool) -> Result<String, String> {
     let words = typed.replace('\0', "");
     let words = words.trim();
-    if words.is_empty() {
+    if words.is_empty() && !picture {
         return Err("There's nothing in it.".to_string());
     }
     let long = words.chars().count();
@@ -175,11 +181,17 @@ struct Turn<'a> {
 }
 
 impl Turn<'_> {
-    fn write(&self, friend: &str, mark: &str, words: &str, reply: Option<u64>) -> Result<Went> {
+    fn write(
+        &self,
+        friend: &str,
+        (mark, words): (&str, &str),
+        reply: Option<u64>,
+        picture: Option<&str>,
+    ) -> Result<Went> {
         if mark.is_empty() || mark.len() > LONGEST_MARK {
             return no(NOT_THERE);
         }
-        let words = match good_words(words) {
+        let words = match good_words(words, picture.is_some()) {
             Ok(words) => words,
             Err(why) => return Ok(Err(why)),
         };
@@ -199,6 +211,11 @@ impl Turn<'_> {
             && find(&self.db, chat, at)?.is_none()
         {
             return no("What you're answering isn't there any more.");
+        }
+        if let Some(version) = picture
+            && !waits(&self.db, self.me, version)?
+        {
+            return no("The picture isn't there any more. Try again.");
         }
         let newest = "SELECT coalesce(max(at), 0) FROM messages WHERE chat = ?1";
         let newest = self.db.query_row(newest, [chat], |row| whole(row, 0))?;
@@ -222,18 +239,22 @@ impl Turn<'_> {
                 reply.map(|at| at as i64)
             ],
         )?;
+        if let Some(version) = picture {
+            put_in(&self.db, chat, at, version)?;
+        }
         self.read(chat, at)?;
         self.again(chat, at)
     }
 
     fn edit(&self, friend: &str, at: u64, words: &str) -> Result<Went> {
-        let words = match good_words(words) {
-            Ok(words) => words,
-            Err(why) => return Ok(Err(why)),
-        };
         let kept = match self.theirs_too(friend, at)? {
             Ok(kept) if kept.writer == self.me => kept,
             Ok(_) => return no("Only whoever wrote it can change it."),
+            Err(why) => return Ok(Err(why)),
+        };
+        let picture = picture_of(&self.db, kept.chat, at)?;
+        let words = match good_words(words, picture.is_some()) {
+            Ok(words) => words,
             Err(why) => return Ok(Err(why)),
         };
         if kept.words(self.seal)?.as_ref() == Some(&words) {
@@ -269,6 +290,8 @@ impl Turn<'_> {
              WHERE chat = ?1 AND at = ?2",
             params![kept.chat, at as i64],
         )?;
+        let picture = "DELETE FROM message_pictures WHERE chat = ?1 AND at = ?2";
+        self.db.execute(picture, params![kept.chat, at as i64])?;
         self.touched(kept.chat, at)
     }
 
@@ -443,7 +466,9 @@ fn change(db: &mut Connection, seal: &Seal, me: &str, what: &Do) -> Result<Went>
             mark,
             words,
             reply,
-        } => turn.write(friend, mark, words, *reply),
+            picture,
+            file: _,
+        } => turn.write(friend, (mark, words), *reply, picture.as_deref()),
         Do::Edit { friend, at, words } => turn.edit(friend, *at, words),
         Do::Delete { friend, at } => turn.delete(friend, *at),
         Do::React {

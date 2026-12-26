@@ -3,9 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
+use std::fs::write as put;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
+use bucket::Bucket;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
@@ -13,6 +16,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use shared::friend_code;
 
 use crate::chats::{COLUMNS, Kept};
+use crate::message_pictures::{file_of, open};
 use crate::seal::Seal;
 use crate::store::{Store, now, whole};
 
@@ -128,6 +132,53 @@ fn count(db: &Connection, whose: &Whose, wanted: &Wanted) -> Result<u64> {
     Ok(db.query_row(&count, of, |row| whole(row, 0))?)
 }
 
+/// What someone's messages say, and the files of the pictures in them.
+struct Taken {
+    text: String,
+    pictures: Vec<String>,
+}
+
+/// Puts them in a new folder, and says which pictures couldn't be had.
+pub async fn hand_over(
+    store: &Store,
+    bucket: Option<&Bucket>,
+    seal: &Arc<Seal>,
+    wanted: &Arc<Wanted>,
+    folder: &Path,
+) -> Result<Vec<String>> {
+    let made = new_folder(folder);
+    made.with_context(|| format!("{} can't be made", folder.display()))?;
+    let taken = store.take(seal, wanted).await?;
+    put(folder.join("messages.txt"), taken.text)?;
+    let mut missing = Vec::new();
+    for file in taken.pictures {
+        let name = file.rsplit('/').next().unwrap_or(&file);
+        match fetch(bucket, seal, &file).await {
+            Ok(picture) => put(folder.join(name), picture)?,
+            Err(why) => missing.push(format!("{name}: {why:#}")),
+        }
+    }
+    Ok(missing)
+}
+
+/// Only for whoever makes it.
+#[cfg(unix)]
+fn new_folder(folder: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(folder)
+}
+
+#[cfg(not(unix))]
+fn new_folder(folder: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(folder)
+}
+
+async fn fetch(bucket: Option<&Bucket>, seal: &Seal, file: &str) -> Result<Vec<u8>> {
+    let bucket = bucket.context("there is no bucket for pictures")?;
+    let there = bucket.get(file).await?.context("it isn't in the bucket")?;
+    open(seal, file, &there.bytes().await?)
+}
+
 impl Store {
     pub async fn wanted(&self, wanted: &Arc<Wanted>) -> Result<There> {
         let wanted = wanted.clone();
@@ -140,8 +191,8 @@ impl Store {
         .await
     }
 
-    /// The messages as text, after it's written down that they were taken.
-    pub async fn hand_over(&self, seal: &Arc<Seal>, wanted: &Arc<Wanted>) -> Result<String> {
+    /// First it's written down that they were taken.
+    async fn take(&self, seal: &Arc<Seal>, wanted: &Arc<Wanted>) -> Result<Taken> {
         let (seal, wanted) = (seal.clone(), wanted.clone());
         self.with(move |db| {
             let whose = whose(db, &wanted)?;
@@ -166,7 +217,7 @@ impl Store {
     }
 }
 
-fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result<String> {
+fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result<Taken> {
     let all = format!("SELECT {COLUMNS} {WHICH} ORDER BY messages.chat, at");
     let mut all = db.prepare(&all)?;
     let of = params![whose.id, whose.with, wanted.since()?, wanted.until()?];
@@ -176,6 +227,7 @@ fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result
         chats.entry(kept.chat).or_default().push(kept);
     }
 
+    let mut pictures = Vec::new();
     let mut out = format!("Messages of {} ({})\n", whose.name, whose.id);
     writeln!(out, "Why: {}", wanted.why)?;
     writeln!(out, "Times are UTC.")?;
@@ -198,9 +250,15 @@ fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result
             // Further lines stand in, so nobody can write one that looks like another's.
             let words = words.replace('\n', "\n    ");
             writeln!(out, "{}  {by}{edited}: {words}", when(kept.at)?)?;
+            if let Some(file) = file_of(db, kept.chat, kept.at)? {
+                let name = file.rsplit('/').next().unwrap_or(&file);
+                writeln!(out, "    with the picture {name}")?;
+                pictures.push(file);
+            }
         }
     }
-    Ok(out)
+    let text = out;
+    Ok(Taken { text, pictures })
 }
 
 #[cfg(test)]

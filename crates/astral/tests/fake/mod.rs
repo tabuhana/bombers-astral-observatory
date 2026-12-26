@@ -44,6 +44,8 @@ pub struct Fake {
     pub astral: Arc<Astral>,
     pub store: Store,
     pub places: Places,
+    /// Where the pictures are.
+    pub pictures: String,
     /// Where the library is, for whoever puts something in it.
     pub shelf: String,
     pub address: SocketAddr,
@@ -99,7 +101,7 @@ impl Fake {
         });
         let (door, discords, buckets) = doors.await.unwrap();
         let place = format!("http://{}", buckets.local_addr().unwrap());
-        let pictures = reach(&format!("{place}/pictures"));
+        let pictures = format!("{place}/pictures");
         let shelf = format!("{place}/library");
         let address = door.local_addr().unwrap();
         let site = format!("http://{}", discords.local_addr().unwrap());
@@ -118,7 +120,7 @@ impl Fake {
         let astral = Astral::new(store.clone(), places.clone(), asking);
         let astral = Arc::new(change(
             astral
-                .with_bucket(Some(pictures))
+                .with_bucket(Some(reach(&pictures)))
                 .with_library(Some(reach(&shelf)))
                 .with_messages(Some(seal("A"))),
         ));
@@ -139,6 +141,7 @@ impl Fake {
             discord,
             bucket,
             library,
+            pictures,
             shelf,
             folder: Some(folder),
             runtime: Some(runtime),

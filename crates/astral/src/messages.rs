@@ -76,6 +76,10 @@ impl Messages {
             looking: Semaphore::new(LOOKING),
         }
     }
+
+    pub fn seal(&self) -> Option<&Arc<Seal>> {
+        self.seal.as_ref()
+    }
 }
 
 fn answer(out: &Out, ask: u32, told: Told) {
@@ -134,7 +138,11 @@ impl Astral {
             }
             return Ok(Told::Done);
         }
+        let deletes = matches!(what, Do::Delete { .. });
         let went = self.store.chat(seal.clone(), me.to_string(), what).await?;
+        if deletes {
+            self.pictures.tidy_soon();
+        }
         let changed = match went {
             Ok(changed) => changed,
             Err(why) => return Ok(Told::No { why }),

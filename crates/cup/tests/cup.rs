@@ -4,6 +4,7 @@ mod computer;
 #[path = "../../astral/tests/fake/mod.rs"]
 mod fake;
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -765,6 +766,8 @@ async fn writes(computer: &Computer, friend: &str, mark: &str) {
         mark: mark.to_string(),
         words: format!("mask {mark}"),
         reply: None,
+        file: None,
+        picture: None,
     };
     assert_eq!(does(computer, what).await, None);
 }
@@ -850,6 +853,61 @@ async fn messages_go_by_themselves_once_the_line_is_back() {
         ["mask 1", "mask 2", "mask 6", "mask 3", "mask 5"]
     );
     assert_eq!(newest(&kafei, &hers).await, page);
+}
+
+#[tokio::test]
+async fn a_picture_goes_along_even_when_it_is_deleted_here_meanwhile() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    let kafei = on_as(&fake, "8", "Kafei", &[""]).await;
+    let code = anju.cup.friends().await.unwrap().code;
+    kafei.cup.add(&code).await.unwrap();
+    anju.cup.act(Act::Accept, "Kafei").await.unwrap();
+    let hers = kafei.cup.friends().await.unwrap().online[0].id.clone();
+    let his = anju.cup.friends().await.unwrap().online[0].id.clone();
+    let mut inn = Screen::open(&anju.cup.home).await.unwrap().unwrap();
+    let mut screen = Screen::open(&kafei.cup.home).await.unwrap().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("mask.png");
+    let share = |mark: &str, file: &Path| Do::Write {
+        friend: hers.clone(),
+        mark: mark.to_string(),
+        words: String::new(),
+        reply: None,
+        file: Some(file.to_path_buf()),
+        picture: None,
+    };
+    let why = does(&kafei, share("0", &file)).await.unwrap();
+    assert!(why.starts_with("There's no picture at"), "{why}");
+
+    std::fs::write(&file, DOT).unwrap();
+    fake.bucket.down.store(true, Ordering::SeqCst);
+    assert_eq!(does(&kafei, share("1", &file)).await, None);
+    std::fs::remove_file(&file).unwrap();
+    let refused = |news| waiting(news).filter(|all| all.iter().any(|one| one.why.is_some()));
+    let all = chats(&mut screen, refused).await;
+    let away = "Astral can't take pictures right now. Try again later.";
+    assert_eq!(all[0].why.as_deref(), Some(away));
+    let copy = all[0].file.clone().unwrap();
+    assert_eq!(std::fs::read(&copy).unwrap(), DOT);
+
+    fake.bucket.down.store(false, Ordering::SeqCst);
+    let mark = "1".to_string();
+    assert_eq!(does(&kafei, Do::Again { mark }).await, None);
+    writes(&kafei, &hers, "2").await;
+    let first = chats(&mut inn, message).await;
+    assert_eq!(chats(&mut inn, message).await.mark, "2");
+    chats(&mut screen, |news| waiting(news).filter(Vec::is_empty)).await;
+    assert!(!copy.exists());
+
+    let see = Ask::SeeInChat {
+        friend: his,
+        version: first.picture.unwrap().version,
+        to: file.clone(),
+    };
+    let seen = ask(&anju.cup.home, &see).await.unwrap();
+    assert_eq!(seen, Some(Answer::Seen(true)));
+    assert!(std::fs::read(&file).unwrap().starts_with(b"\x89PNG"));
 }
 
 #[tokio::test]

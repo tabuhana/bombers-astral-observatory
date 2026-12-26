@@ -26,6 +26,9 @@ pub struct Made {
     pub bytes: Vec<u8>,
     /// What its name ends with.
     pub ends: &'static str,
+    /// In dots.
+    pub wide: u32,
+    pub high: u32,
 }
 
 /// Fits it in a square of `most` and a file of `largest`, or says what's wrong with it.
@@ -83,7 +86,13 @@ fn still(
         };
         made.map_err(|_| CANT_OPEN)?;
         if bytes.len() <= largest {
-            return Ok(Made { bytes, ends });
+            let (wide, high) = (picture.width(), picture.height());
+            return Ok(Made {
+                bytes,
+                ends,
+                wide,
+                high,
+            });
         }
         // Fine detail hardly packs, so it can only be made smaller.
         most = most.min(picture.width().max(picture.height())) * 3 / 4;
@@ -141,7 +150,12 @@ fn moving(given: &[u8], most: u32, largest: usize) -> Result<Made, String> {
     if bytes.len() > largest {
         return Err(TOO_MANY_DOTS.to_string());
     }
-    Ok(Made { bytes, ends: "gif" })
+    Ok(Made {
+        bytes,
+        ends: "gif",
+        wide: wide.into(),
+        high: high.into(),
+    })
 }
 
 #[cfg(test)]

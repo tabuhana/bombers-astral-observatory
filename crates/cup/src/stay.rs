@@ -112,6 +112,7 @@ pub async fn stay(home: &Home) -> Result<()> {
     let off = tokio::select! {
         off = local::answer(door, &now, &astral, &programs) => Some(off?),
         () = keep(home, key, line, &now, &programs) => None,
+        () = programs.screens.upload(&astral) => None,
     };
     // Off is only said once `cup on` would work again.
     drop(lock);

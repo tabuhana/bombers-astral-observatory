@@ -68,12 +68,18 @@ pub enum Ask {
         version: String,
         to: PathBuf,
     },
+    /// The same for one in a chat with them, whoever wrote it.
+    SeeInChat {
+        friend: String,
+        version: String,
+        to: PathBuf,
+    },
 }
 
 impl Ask {
     fn wait(&self) -> Duration {
         match self {
-            Self::Picture { .. } | Self::See { .. } => WAIT_FOR_PICTURE,
+            Self::Picture { .. } | Self::See { .. } | Self::SeeInChat { .. } => WAIT_FOR_PICTURE,
             _ => WAIT_FOR_ASTRAL,
         }
     }

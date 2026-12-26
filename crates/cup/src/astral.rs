@@ -4,7 +4,9 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
-use shared::{ADMIN, FRIENDS, PICTURES, PLACES, PROFILE, SPACE, STATUS};
+use shared::{
+    ADMIN, FRIENDS, MESSAGE_PICTURES, PICTURES, PLACES, PROFILE, SPACE, STATUS, Uploaded,
+};
 use tokio::fs;
 use url::Url;
 
@@ -22,6 +24,7 @@ pub struct Astral {
     profile: Url,
     places: Url,
     pictures: Url,
+    in_messages: Url,
     space: Url,
     admin: Url,
     key: String,
@@ -36,6 +39,7 @@ impl Astral {
             profile: address.join(PROFILE)?,
             places: address.join(PLACES)?,
             pictures: address.join(PICTURES)?,
+            in_messages: address.join(MESSAGE_PICTURES)?,
             space: address.join(SPACE)?,
             admin: address.join(ADMIN)?,
             key: key.to_string(),
@@ -96,13 +100,44 @@ impl Astral {
                 friend,
                 version,
                 to,
-            } => Answer::Seen(self.fetch(&[&friend, &version], &to).await?),
+            } => Answer::Seen(
+                self.fetch(&self.pictures, &[&friend, &version], &to)
+                    .await?,
+            ),
+            Ask::SeeInChat {
+                friend,
+                version,
+                to,
+            } => Answer::Seen(
+                self.fetch(&self.in_messages, &[&friend, &version], &to)
+                    .await?,
+            ),
         })
     }
 
+    /// Gives Astral a picture for a message. An error is only that it can't be reached.
+    pub async fn upload(&self, file: &Path) -> Result<Uploaded> {
+        let wrong = |why: &str| {
+            let why = why.to_string();
+            Ok(Uploaded::Wrong { why })
+        };
+        let Ok(bytes) = fs::read(file).await else {
+            return wrong("The picture can't be read.");
+        };
+        let picture = self.http.put(self.in_messages.clone()).body(bytes);
+        match self.reach(picture.timeout(WAIT_FOR_PICTURE)).await {
+            Ok(answer) if answer.status().is_success() => Ok(answer.json().await?),
+            Ok(_) => wrong("Astral can't take pictures right now. Try again later."),
+            Err(error) if error.downcast_ref().is_some_and(reqwest::Error::is_timeout) => {
+                wrong("The picture took too long to send. Try again later.")
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// False when it isn't there, or not now.
-    async fn fetch(&self, picture: &[&str], to: &Path) -> Result<bool> {
-        let picture = self.http.get(under(self.pictures.clone(), picture));
+    async fn fetch(&self, from: &Url, picture: &[&str], to: &Path) -> Result<bool> {
+        let picture = self.http.get(under(from.clone(), picture));
         let answer = self.reach(picture.timeout(WAIT_FOR_PICTURE)).await?;
         if !answer.status().is_success() {
             return Ok(false);

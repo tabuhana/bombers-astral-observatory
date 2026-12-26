@@ -37,6 +37,26 @@ CREATE TABLE messages (
 CREATE UNIQUE INDEX sent_once ON messages (writer, chat, mark);
 CREATE INDEX pins ON messages (chat, at) WHERE pinned;
 
+-- A picture that waits for its message has no `chat` and no `at`, and is in `leaving` for
+-- as long. The file is encrypted.
+CREATE TABLE message_pictures (
+    version TEXT PRIMARY KEY,
+    file TEXT NOT NULL UNIQUE,
+    person TEXT NOT NULL REFERENCES people,
+    chat INTEGER,
+    at INTEGER,
+    wide INTEGER NOT NULL,
+    high INTEGER NOT NULL,
+    FOREIGN KEY (chat, at) REFERENCES messages
+) STRICT, WITHOUT ROWID;
+
+CREATE UNIQUE INDEX picture_of ON message_pictures (chat, at);
+
+CREATE TRIGGER message_picture_gone AFTER DELETE ON message_pictures
+BEGIN
+    INSERT OR REPLACE INTO leaving (file, after) VALUES (OLD.file, 0);
+END;
+
 -- Says whether the key is the one that everything here was encrypted with.
 CREATE TABLE key_check (
     one INTEGER PRIMARY KEY CHECK (one = 1),

@@ -117,6 +117,7 @@ mod tests {
             mark: at.to_string(),
             changed,
             words: words.map(str::to_string),
+            picture: None,
             edited: false,
             pinned: false,
             reply: None,

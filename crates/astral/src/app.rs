@@ -10,8 +10,8 @@ use axum::routing::{get, post, put};
 use axum::serve::ListenerExt;
 use bucket::Bucket;
 use shared::{
-    ADMIN, CLAIM, CONNECT, FRIENDS, LIBRARY, PICTURES, PLACES, PROFILE, SIGN_IN, SPACE, STATUS,
-    Start,
+    ADMIN, CLAIM, CONNECT, FRIENDS, LIBRARY, MESSAGE_PICTURES, PICTURES, PLACES, PROFILE, SIGN_IN,
+    SPACE, STATUS, Start,
 };
 use tokio::net::TcpListener;
 use tower_http::timeout::TimeoutLayer;
@@ -24,6 +24,7 @@ use crate::library::{self, Library};
 use crate::limit::{Limit, limit};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
+use crate::message_pictures;
 use crate::messages::Messages;
 use crate::news::News;
 use crate::one_use::OneUse;
@@ -185,6 +186,11 @@ fn routes(astral: Arc<Astral>) -> Router {
                 .route(
                     &format!("{PICTURES}/{{person}}/{{version}}"),
                     get(pictures::get),
+                )
+                .route(MESSAGE_PICTURES, put(message_pictures::put))
+                .route(
+                    &format!("{MESSAGE_PICTURES}/{{friend}}/{{version}}"),
+                    get(message_pictures::get),
                 )
                 .layer(within(LONGEST_PICTURE)),
         )

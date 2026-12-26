@@ -48,4 +48,10 @@ if [ "${1-}" = key ]; then
 fi
 
 opens >/dev/null
+# Where the pictures in them are.
+if [ -s /etc/astral/pictures.env ]; then
+	set -a
+	. /etc/astral/pictures.env
+	set +a
+fi
 exec /usr/local/bin/astral messages "$@"

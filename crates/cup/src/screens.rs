@@ -2,19 +2,26 @@
 //! they ask of a chat.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use shared::{Chat, Do, Friends, FromAstral, LookUp, Near, News, Outbox, ToAstral, Told, Unsent};
-use tokio::sync::{oneshot, watch};
-use tokio::time::timeout;
+use anyhow::Result;
+use shared::{
+    Chat, Do, Friends, FromAstral, LookUp, Near, News, Outbox, ToAstral, Told, Unsent, Uploaded,
+};
+use tokio::fs;
+use tokio::sync::{Notify, oneshot, watch};
+use tokio::time::{sleep, timeout};
 
+use crate::astral::Astral;
+use crate::pictures::good_file;
 use crate::recent::{KEPT, Recent};
 use crate::talks::ToSend;
 use crate::unsent::ToWrite;
 
 const WAIT: Duration = Duration::from_secs(12);
+const UPLOAD_AGAIN: Duration = Duration::from_secs(5);
 const AWAY: &str = "Astral can't be reached.";
 
 /// What waits for one of them.
@@ -24,6 +31,8 @@ pub struct Screens {
     now: Mutex<Now>,
     /// Whether it's known whose chats these are.
     known: watch::Sender<bool>,
+    /// Something is unsent or can go, so there may be a picture to upload.
+    more: Arc<Notify>,
 }
 
 struct Now {
@@ -38,6 +47,9 @@ struct Now {
     chats_new: bool,
     recent: Recent,
     unsent: ToWrite,
+    /// What Astral calls the pictures of those that it has, by their mark.
+    uploaded: HashMap<String, String>,
+    more: Arc<Notify>,
     /// What was asked of Astral and isn't answered.
     asked: HashMap<u32, Asked>,
     screens: HashMap<u32, Arc<ToShow>>,
@@ -58,6 +70,7 @@ enum Asked {
 
 impl Screens {
     pub fn new(folder: &Path) -> Self {
+        let more = Arc::new(Notify::new());
         let now = Mutex::new(Now {
             last: 0,
             line: None,
@@ -67,11 +80,13 @@ impl Screens {
             chats_new: false,
             recent: Recent::default(),
             unsent: ToWrite::read(folder),
+            uploaded: HashMap::new(),
+            more: more.clone(),
             asked: HashMap::new(),
             screens: HashMap::new(),
         });
         let known = watch::Sender::new(false);
-        Self { now, known }
+        Self { now, known, more }
     }
 
     pub fn open(&self) -> (u32, Arc<ToShow>) {
@@ -114,6 +129,8 @@ impl Screens {
         now.line = None;
         // Whoever waits for one of these hears that it's gone.
         now.asked.clear();
+        // They don't wait there for long.
+        now.uploaded.clear();
         now.tell(&News::Line { connected: false });
     }
 
@@ -154,17 +171,27 @@ impl Screens {
                 mark,
                 words,
                 reply,
+                file,
+                picture: _,
             } => {
                 // Right after `cup on` it takes Astral a moment to say.
                 let mut known = self.known.subscribe();
                 if !matches!(timeout(WAIT, known.wait_for(|is| *is)).await, Ok(Ok(_))) {
                     return trouble(AWAY);
                 }
+                let file = match file {
+                    Some(file) => match self.copy(&mark, &file).await {
+                        Ok(copy) => Some(copy),
+                        Err(error) => return trouble(&format!("{error:#}")),
+                    },
+                    None => None,
+                };
                 self.now().write(Unsent {
                     mark,
                     friend,
                     words,
                     reply,
+                    file,
                     why: None,
                 })
             }
@@ -182,6 +209,31 @@ impl Screens {
                 now.unsent_changed(kept)
             }
             what => self.ask(|ask| ToAstral::Do { ask, what }).await,
+        }
+    }
+
+    async fn copy(&self, mark: &str, picture: &Path) -> Result<PathBuf> {
+        good_file(picture)?;
+        let place = self.now().unsent.place(mark);
+        if let Some(folder) = place.parent() {
+            fs::create_dir_all(folder).await?;
+        }
+        fs::copy(picture, &place).await?;
+        Ok(place)
+    }
+
+    /// Gives Astral the pictures of what isn't sent yet, for as long as `cup` is on.
+    pub async fn upload(&self, astral: &Astral) {
+        loop {
+            let next = self.now().to_upload();
+            let Some((mark, file)) = next else {
+                self.more.notified().await;
+                continue;
+            };
+            match astral.upload(&file).await {
+                Ok(told) => self.now().uploaded(mark, told),
+                Err(_) => sleep(UPLOAD_AGAIN).await,
+            }
         }
     }
 
@@ -272,6 +324,7 @@ impl Now {
                 }
             }
             Some(Asked::Unsent(mark)) => {
+                self.uploaded.remove(&mark);
                 let kept = match told {
                     Told::No { why } | Told::Trouble { why } => self.unsent.stays(&mark, Some(why)),
                     _ => self.unsent.forget(&mark),
@@ -283,9 +336,13 @@ impl Now {
     }
 
     fn write(&mut self, one: Unsent) -> Told {
+        let mark = one.mark.clone();
         let kept = match self.unsent.add(one) {
             Ok(true) => Ok(()),
-            Ok(false) => return trouble("Too much is waiting to be sent already."),
+            Ok(false) => {
+                let _ = self.unsent.forget(&mark);
+                return trouble("Too much is waiting to be sent already.");
+            }
             Err(error) => Err(error),
         };
         self.unsent_changed(kept)
@@ -307,21 +364,49 @@ impl Now {
         })
     }
 
+    fn to_upload(&self) -> Option<(String, PathBuf)> {
+        if !self.chats_new || self.line.is_none() {
+            return None;
+        }
+        let (mark, file) = self.unsent.to_upload(&self.uploaded)?;
+        Some((mark.to_string(), file.to_path_buf()))
+    }
+
+    fn uploaded(&mut self, mark: String, told: Uploaded) {
+        match told {
+            // With the line gone in between, it may wait there for too long.
+            Uploaded::Done { .. } if self.line.is_none() => {}
+            Uploaded::Done { picture } => {
+                self.uploaded.insert(mark, picture);
+                self.send_next();
+            }
+            Uploaded::Wrong { why } => {
+                let kept = self.unsent.stays(&mark, Some(why));
+                self.unsent_changed(kept);
+            }
+        }
+    }
+
     /// One at a time, so they arrive in the order they were written.
     fn send_next(&mut self) {
+        self.more.notify_one();
         if !self.chats_new || self.sending().is_some() {
             return;
         }
-        let (Some(line), Some(next)) = (self.line.clone(), self.unsent.next().cloned()) else {
+        let (Some(line), Some(next)) =
+            (self.line.clone(), self.unsent.next(&self.uploaded).cloned())
+        else {
             return;
         };
         let ask = self.number();
         self.asked.insert(ask, Asked::Unsent(next.mark.clone()));
         let what = Do::Write {
+            picture: self.uploaded.get(&next.mark).cloned(),
             friend: next.friend,
             mark: next.mark,
             words: next.words,
             reply: next.reply,
+            file: None,
         };
         send(&line, &ToAstral::Do { ask, what });
     }

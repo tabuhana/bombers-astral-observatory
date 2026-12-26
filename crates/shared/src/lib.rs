@@ -33,8 +33,8 @@ pub use lobbies::{
     MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,
 };
 pub use messages::{
-    Chat, Do, LONGEST_MESSAGE, LookUp, MOST_EMOJI, MOST_PINS, MOST_REACTIONS, Match, Message, Near,
-    PAGE, Page, Reaction, Reply, Told, Unsent,
+    Chat, Do, LONGEST_MESSAGE, LookUp, MESSAGE_PICTURES, MOST_EMOJI, MOST_PINS, MOST_REACTIONS,
+    Match, Message, Near, PAGE, Page, Picture, Reaction, Reply, Told, Unsent, Uploaded,
 };
 pub use name::good_name;
 pub use news::News;

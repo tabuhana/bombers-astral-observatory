@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use shared::{LARGEST_PICTURE, Thing, picture_type};
@@ -11,21 +11,27 @@ use crate::profile::settled;
 
 const SEEN: &str = "seen";
 
+/// Whether it can be a picture to send, or why not.
+pub fn good_file(file: &Path) -> Result<()> {
+    // `cup` could be in any folder, so half a path would mean something else.
+    match fs::metadata(file).ok().filter(|_| file.is_absolute()) {
+        Some(there) if there.len() > LARGEST_PICTURE => {
+            bail!(
+                "That's too big: {} MB at most.",
+                LARGEST_PICTURE / 1024 / 1024
+            )
+        }
+        Some(there) if there.is_file() => Ok(()),
+        _ => bail!("There's no picture at {}.", file.display()),
+    }
+}
+
 impl Cup {
     /// Puts a picture from this computer on your profile.
     pub(crate) async fn hang(&self, thing: &Thing, typed: &str) -> Result<String> {
         // The `cup` that is on reads it, from a folder of its own.
         let file = std::path::absolute(typed.trim())?;
-        match fs::metadata(&file) {
-            Ok(there) if there.len() > LARGEST_PICTURE => {
-                bail!(
-                    "That's too big: {} MB at most.",
-                    LARGEST_PICTURE / 1024 / 1024
-                )
-            }
-            Ok(there) if there.is_file() => {}
-            _ => bail!("There's no picture at {}.", file.display()),
-        }
+        good_file(&file)?;
         let what = thing.word.to_string();
         match self.through(Ask::Picture { what, file }).await? {
             Answer::Picture(Some(edited)) => settled(edited)?,

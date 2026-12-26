@@ -19,7 +19,7 @@ use ulid::Ulid;
 use crate::app::Astral;
 use crate::problem::Problem;
 use crate::profile::{SHOWN, fill};
-use crate::remake::remake;
+use crate::remake::{Made, remake};
 use crate::space::{no_room, space};
 use crate::store::{Session, Store, now, whole};
 
@@ -29,7 +29,7 @@ const BANNER_DOTS: u32 = 2048;
 const ARRIVING: usize = 4;
 const TIDY_AGAIN: Duration = Duration::from_secs(60 * 60);
 // Far longer than putting one up can take.
-const NEVER_CAME: i64 = 60 * 60;
+pub const NEVER_CAME: i64 = 60 * 60;
 // A version never changes, and only the person asking may keep it.
 const KEEP: &str = "private, max-age=31536000, immutable";
 
@@ -51,10 +51,30 @@ impl Pictures {
         }
     }
 
-    /// A picture just left a profile, so its file can go.
+    /// Takes what someone sends and makes a picture of it that fits in a square of `most`.
+    pub async fn make(&self, body: Body, most: u32) -> Result<Result<Made, NotMade>> {
+        let given = {
+            let _turn = self.arriving.acquire().await?;
+            to_bytes(body, LARGEST_PICTURE as usize).await
+        };
+        let Ok(given) = given else {
+            return Ok(Err(NotMade::TooLarge));
+        };
+        let _turn = self.making.acquire().await?;
+        let made = spawn_blocking(move || remake(&given, most, LARGEST_PICTURE as usize));
+        Ok(made.await?.map_err(NotMade::Wrong))
+    }
+
+    /// A picture just left a profile or a message, so its file can go.
     pub fn tidy_soon(&self) {
         self.left.notify_one();
     }
+}
+
+pub enum NotMade {
+    TooLarge,
+    /// Why, in words to show.
+    Wrong(String),
 }
 
 /// Puts a picture on someone's own profile. The body is the file itself.
@@ -71,24 +91,14 @@ pub async fn put(
     let Some(bucket) = &pictures.bucket else {
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     };
-    let given = {
-        let _turn = pictures.arriving.acquire().await?;
-        to_bytes(body, LARGEST_PICTURE as usize).await
-    };
-    let Ok(given) = given else {
-        return Ok(Err(StatusCode::PAYLOAD_TOO_LARGE));
-    };
     let most = match thing.word {
         PICTURE => PICTURE_DOTS,
         _ => BANNER_DOTS,
     };
-    let made = {
-        let _turn = pictures.making.acquire().await?;
-        spawn_blocking(move || remake(&given, most, LARGEST_PICTURE as usize)).await?
-    };
-    let made = match made {
+    let made = match pictures.make(body, most).await? {
         Ok(made) => made,
-        Err(why) => return Ok(Ok(Json(Edited::Wrong { why }))),
+        Err(NotMade::TooLarge) => return Ok(Err(StatusCode::PAYLOAD_TOO_LARGE)),
+        Err(NotMade::Wrong(why)) => return Ok(Ok(Json(Edited::Wrong { why }))),
     };
 
     let me = session.person.id;
@@ -128,20 +138,22 @@ pub async fn get(
         return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
     };
     Ok(match bucket.get(&file).await {
-        Ok(Some(found)) => {
-            let headers = [
-                (CONTENT_TYPE, kind),
-                (CACHE_CONTROL, KEEP),
-                (X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            ];
-            (headers, Body::from_stream(found.bytes_stream())).into_response()
-        }
+        Ok(Some(found)) => shown(kind, Body::from_stream(found.bytes_stream())),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(why) => {
             eprintln!("problem: {why:#}");
             StatusCode::SERVICE_UNAVAILABLE.into_response()
         }
     })
+}
+
+pub fn shown(kind: &'static str, picture: Body) -> Response {
+    let headers = [
+        (CONTENT_TYPE, kind),
+        (CACHE_CONTROL, KEEP),
+        (X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    ];
+    (headers, picture).into_response()
 }
 
 /// Deletes the files of pictures that left, right away and again until it works.
@@ -227,7 +239,7 @@ impl Store {
         .await
     }
 
-    async fn measured(&self, file: String, size: u64) -> Result<()> {
+    pub async fn measured(&self, file: String, size: u64) -> Result<()> {
         self.with(move |db| {
             let measured = "UPDATE files SET size = ?2 WHERE file = ?1";
             db.execute(measured, params![file, i64::try_from(size)?])?;
@@ -277,7 +289,8 @@ impl Store {
     async fn gone(&self, file: String) -> Result<()> {
         self.with(move |db| {
             let turn = db.transaction()?;
-            for from in ["leaving", "files"] {
+            // First what puts a file in `leaving`.
+            for from in ["message_pictures", "leaving", "files"] {
                 turn.execute(&format!("DELETE FROM {from} WHERE file = ?1"), [&file])?;
             }
             Ok(turn.commit()?)

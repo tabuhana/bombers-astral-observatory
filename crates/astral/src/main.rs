@@ -1,4 +1,3 @@
-use std::fs::OpenOptions;
 use std::io::{Write, stdin, stdout};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -6,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use astral::{
-    Astral, Places, Seal, Settings, Source, Store, Wanted, keep_lobbies, keep_news, keep_tidy,
-    serve,
+    Astral, Places, Seal, Settings, Source, Store, Wanted, hand_over, keep_lobbies, keep_news,
+    keep_tidy, pictures_bucket, serve,
 };
 use tokio::net::TcpListener;
 
@@ -49,9 +48,10 @@ fn key() -> Result<Arc<Seal>> {
     Ok(Arc::new(Seal::new(&key)?))
 }
 
-/// Typed on the VPS too, as `astral-messages`. What they say only goes in the file.
+/// Typed on the VPS too, as `astral-messages`. What they say only goes in the folder.
 async fn messages(wanted: Wanted) -> Result<()> {
     let (store, key, wanted) = (here()?, key()?, Arc::new(wanted));
+    let bucket = pictures_bucket(|name| std::env::var(name).ok())?;
     store.takes_key(&key).await?;
     let there = store.wanted(&wanted).await?;
     if there.messages == 0 {
@@ -69,19 +69,14 @@ async fn messages(wanted: Wanted) -> Result<()> {
         println!("Nothing was handed over.");
         return Ok(());
     }
-    let file = std::env::current_dir()?.join("messages.txt");
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut out = options.open(&file);
-    let out = out
-        .as_mut()
-        .map_err(|why| anyhow::anyhow!("{} can't be made: {why}", file.display()))?;
-    out.write_all(store.hand_over(&key, &wanted).await?.as_bytes())?;
+    let folder = std::env::current_dir()?.join("messages");
+    let missing = hand_over(&store, bucket.as_ref(), &key, &wanted, &folder).await?;
+    for picture in missing {
+        println!("A picture is missing. {picture}");
+    }
     println!(
         "They are in {}. Delete it when it's no longer needed.",
-        file.display()
+        folder.display()
     );
     Ok(())
 }

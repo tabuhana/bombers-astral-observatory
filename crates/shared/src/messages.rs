@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -24,8 +25,9 @@ pub struct Message {
     pub mark: String,
     /// Higher at every change in this chat. Of two of the same message, the higher counts.
     pub changed: u64,
-    /// None when it was deleted.
+    /// None when it was deleted, and empty when there's only a picture.
     pub words: Option<String>,
+    pub picture: Option<Picture>,
     pub edited: bool,
     pub pinned: bool,
     pub reply: Option<Reply>,
@@ -39,20 +41,34 @@ pub struct Reply {
     pub by: String,
     /// The beginning of it. None when it was deleted.
     pub words: Option<String>,
+    pub picture: Option<Picture>,
+}
+
+/// A picture in a message. What a version shows never changes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Picture {
+    pub version: String,
+    /// In dots.
+    pub wide: u32,
+    pub high: u32,
 }
 
 impl Reply {
-    pub fn to(at: u64, by: &str, words: Option<&str>) -> Self {
-        let by = by.to_string();
-        let words = words.map(|words| words.chars().take(SHORT).collect());
-        Self { at, by, words }
+    pub fn to(at: u64, by: &str, words: Option<&str>, picture: Option<Picture>) -> Self {
+        Self {
+            at,
+            by: by.to_string(),
+            words: words.map(|words| words.chars().take(SHORT).collect()),
+            picture,
+        }
     }
 }
 
 impl Message {
     /// How an answer to it shows it.
     pub fn as_reply(&self) -> Reply {
-        Reply::to(self.at, &self.by, self.words.as_deref())
+        let picture = self.picture.clone();
+        Reply::to(self.at, &self.by, self.words.as_deref(), picture)
     }
 }
 
@@ -89,6 +105,12 @@ pub enum Do {
         words: String,
         #[serde(default)]
         reply: Option<u64>,
+        /// A picture on this computer to send along. Only `cup` knows of those.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<PathBuf>,
+        /// What Astral called it in `Uploaded`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<String>,
     },
     Edit {
         friend: String,
@@ -190,6 +212,23 @@ fn page() -> usize {
     PAGE
 }
 
+/// Where a picture for a message is put before the message, and gotten from after: under
+/// it, by the friend's id and then the version.
+pub const MESSAGE_PICTURES: &str = "/messages/pictures";
+
+/// How putting one there went.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "says", rename_all = "kebab-case")]
+pub enum Uploaded {
+    /// It waits an hour for its message.
+    Done {
+        picture: String,
+    },
+    Wrong {
+        why: String,
+    },
+}
+
 /// How it went. Every `why` is in words to show.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "went", rename_all = "kebab-case")]
@@ -223,6 +262,9 @@ pub struct Unsent {
     pub friend: String,
     pub words: String,
     pub reply: Option<u64>,
+    /// `cup`'s own copy of the picture that goes with it.
+    #[serde(default)]
+    pub file: Option<PathBuf>,
     /// None while it's still being tried.
     pub why: Option<String>,
 }
@@ -239,7 +281,7 @@ macro_rules! says_nothing {
 }
 
 says_nothing!(
-    Message, Reply, Reaction, Chat, Do, LookUp, Page, Told, Match, Unsent
+    Message, Reply, Picture, Reaction, Chat, Do, LookUp, Page, Told, Match, Unsent
 );
 
 #[cfg(test)]
