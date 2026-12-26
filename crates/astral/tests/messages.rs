@@ -16,9 +16,9 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Response, StatusCode};
 use reqwest_websocket::{Message as Line, Upgrade, WebSocket};
 use shared::{
-    CONNECT, Change, Chat, Device, Do, FRIENDS, Friends, FromAstral, Kind, LookUp,
-    MESSAGE_PICTURES, MOST_EMOJI, MOST_PINS, Message, Near, Page, SPACE, STATUS, Space, Status,
-    ToAstral, Told, Uploaded,
+    CONNECT, Change, Chat, Device, Do, FRIENDS, Friends, FromAstral, Kind, LARGEST_FILE, LookUp,
+    MESSAGE_FILES, MESSAGE_PICTURES, MOST_EMOJI, MOST_PINS, Message, Near, Page, SPACE, STATUS,
+    Space, Status, ToAstral, Told, Uploaded, With,
 };
 use tokio::time::{sleep, timeout};
 
@@ -147,16 +147,21 @@ impl Someone {
 
     /// Uploads one and sends it.
     async fn shares(&mut self, fake: &Fake, to: &str, mark: &str, words: &str) -> Message {
-        let Uploaded::Done { picture } = self.uploads(fake, DOT).await else {
+        let Uploaded::Done { version } = self.uploads(fake, DOT).await else {
             panic!("it wasn't taken");
         };
         self.heard.clear();
-        self.done(with(write(to, mark, words), &picture)).await;
+        self.done(with(write(to, mark, words), &version)).await;
         self.message()
     }
 
+    async fn gives(&self, fake: &Fake, file: Vec<u8>) -> Response {
+        let file = Client::new().put(fake.url(MESSAGE_FILES)).body(file);
+        file.bearer_auth(&self.key).send().await.unwrap()
+    }
+
     async fn sees(&self, fake: &Fake, friend: &str, version: &str) -> Response {
-        let picture = fake.url(&format!("{MESSAGE_PICTURES}/{friend}/{version}"));
+        let picture = fake.url(&format!("{MESSAGE_FILES}/{friend}/{version}"));
         let picture = Client::new().get(picture).bearer_auth(&self.key);
         picture.send().await.unwrap()
     }
@@ -203,8 +208,11 @@ impl Someone {
 }
 
 fn with(mut write: Do, version: &str) -> Do {
-    if let Do::Write { picture, .. } = &mut write {
-        *picture = Some(version.to_string());
+    if let Do::Write { with, .. } = &mut write {
+        *with = Some(With {
+            version: version.to_string(),
+            name: "..\\a \u{202e}mask.exe".to_string(),
+        });
     }
     write
 }
@@ -237,7 +245,7 @@ fn write(to: &str, mark: &str, words: &str) -> Do {
         words: words.to_string(),
         reply: None,
         file: None,
-        picture: None,
+        with: None,
     }
 }
 
@@ -349,7 +357,7 @@ async fn changing_deleting_answering_reacting_and_pinning() {
         words: "yes!".to_string(),
         reply: Some(at),
         file: None,
-        picture: None,
+        with: None,
     };
     kafei.done(answer).await;
     let reply = kafei.message().reply.unwrap();
@@ -645,9 +653,9 @@ async fn a_picture_is_only_for_the_two_and_goes_with_its_message() {
         assert_eq!(seen.status(), StatusCode::NOT_FOUND);
     }
     let again = with(write(&his, "two", ""), &picture.version);
-    let gone = "The picture isn't there any more. Try again.";
+    let gone = "What goes with it isn't there any more. Try again.";
     assert_eq!(anju.cannot(again.clone()).await, gone);
-    let Uploaded::Done { picture: hers_only } = anju.uploads(&fake, DOT).await else {
+    let Uploaded::Done { version: hers_only } = anju.uploads(&fake, DOT).await else {
         panic!("it wasn't taken");
     };
     let stolen = with(write(&hers, "three", ""), &hers_only);
@@ -664,7 +672,7 @@ async fn a_picture_is_only_for_the_two_and_goes_with_its_message() {
         words: "nice".to_string(),
         reply,
         file: None,
-        picture: None,
+        with: None,
     };
     kafei.heard.clear();
     kafei.done(answer).await;
@@ -701,6 +709,102 @@ async fn a_picture_is_only_for_the_two_and_goes_with_its_message() {
     );
     let seen = kafei.sees(&fake, &hers, &picture.version).await;
     assert_eq!(seen.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_file_comes_as_it_was_and_leaves_after_a_while() {
+    let fake = Fake::start().await;
+    let (mut anju, mut kafei) = two_friends(&fake).await;
+    let (hers, his) = (anju.id.clone(), kafei.id.clone());
+    let letter = b"MZ a letter to Kafei".repeat(1000);
+    let Uploaded::Done { version } = anju
+        .gives(&fake, letter.clone())
+        .await
+        .json()
+        .await
+        .unwrap()
+    else {
+        panic!("it wasn't taken");
+    };
+    anju.done(with(write(&his, "one", ""), &version)).await;
+    let sent = kafei.hears(message).await;
+    assert!(sent.picture.is_none());
+    let file = sent.file.clone().unwrap();
+    assert_eq!(file.name, "a mask.exe");
+    assert_eq!(file.size, letter.len() as u64);
+    let days = (file.until - (sent.at / 1000) as i64) / (24 * 60 * 60);
+    assert!((29..=30).contains(&days), "{days}");
+    let all = everything(&fake);
+    assert!(!all.windows(8).any(|part| part == b"mask.exe"));
+    for file in fake.bucket.files.lock().unwrap().values() {
+        assert!(!file.windows(8).any(|part| part == b"to Kafei"));
+    }
+    let got = kafei.sees(&fake, &hers, &version).await;
+    assert_eq!(got.headers()["content-type"], "application/octet-stream");
+    assert!(got.bytes().await.unwrap() == letter);
+    for _ in 0..20 {
+        let again = timeout(WAIT, kafei.sees(&fake, &hers, &version)).await;
+        let again = again.expect("no turn was given back");
+        assert!(again.bytes().await.unwrap() == letter);
+    }
+
+    let edit = Do::Edit {
+        friend: his.clone(),
+        at: sent.at,
+        words: "read it".to_string(),
+    };
+    anju.done(edit).await;
+    let edited = anju.message();
+    assert!(edited.file == sent.file, "changing the words lost the file");
+
+    let nothing = anju.gives(&fake, Vec::new()).await;
+    let nothing: Uploaded = nothing.json().await.unwrap();
+    assert!(matches!(nothing, Uploaded::Wrong { .. }));
+
+    let used = anju.uses(&fake).await;
+    let db = rusqlite::Connection::open(fake.file()).unwrap();
+    let past = "UPDATE message_files SET until = 1; UPDATE leaving SET after = 1;";
+    db.execute_batch(past).unwrap();
+    let late = kafei.sees(&fake, &hers, &version).await;
+    assert_eq!(late.status(), StatusCode::NOT_FOUND);
+    // Deleting any message has the bucket tidied.
+    let other = anju.writes(&his, "bye").await;
+    let friend = his.clone();
+    anju.done(Do::Delete { friend, at: other }).await;
+    let gone = async {
+        while !fake.bucket.names().is_empty() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(WAIT, gone).await.expect("its file stayed");
+    let near = Near::Around(sent.at);
+    let page = anju.page(&his, near, 10).await;
+    let still = page.messages.iter().find(|one| one.at == sent.at).unwrap();
+    assert_eq!(still.file.as_ref().unwrap().until, 1);
+    assert_eq!(still.words.as_deref(), Some("read it"));
+    timeout(WAIT, async {
+        while anju.uses(&fake).await >= used {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("it still counted");
+}
+
+#[tokio::test]
+async fn a_file_can_only_be_so_large() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let largest = LARGEST_FILE as usize;
+    let fits = anju.gives(&fake, vec![7; largest]).await;
+    assert_eq!(fits.status(), StatusCode::OK);
+    let over = Client::new().put(fake.url(MESSAGE_FILES));
+    let over = over.body(vec![7; largest + 1]).bearer_auth(&anju.key);
+    // Astral can hang up before all of it has come.
+    if let Ok(over) = over.send().await {
+        assert_eq!(over.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    assert_eq!(fake.bucket.names().len(), 1);
 }
 
 #[tokio::test]
@@ -767,6 +871,12 @@ async fn handing_over_is_written_down_and_only_what_was_asked_for() {
     let written: String = db.query_row(written, [], |row| row.get(0)).unwrap();
     let line = |many| format!("{} a judge asked {many}", anju.id);
     assert_eq!(written, format!("{},{}", line(3), line(2)));
+
+    let plain = Arc::new(Wanted::read([hers.clone()].into_iter()).unwrap());
+    take(&plain, &folder.path().join("plain")).await.unwrap();
+    let written = "SELECT count(*) FROM handed_over WHERE why IS NULL AND messages = 3";
+    let written: i64 = db.query_row(written, [], |row| row.get(0)).unwrap();
+    assert_eq!(written, 1);
 }
 
 #[tokio::test]

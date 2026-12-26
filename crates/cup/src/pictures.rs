@@ -11,18 +11,15 @@ use crate::profile::settled;
 
 const SEEN: &str = "seen";
 
-/// Whether it can be a picture to send, or why not.
-pub fn good_file(file: &Path) -> Result<()> {
+/// Whether it can be sent, or why not.
+pub fn good_file(file: &Path, largest: u64) -> Result<()> {
     // `cup` could be in any folder, so half a path would mean something else.
     match fs::metadata(file).ok().filter(|_| file.is_absolute()) {
-        Some(there) if there.len() > LARGEST_PICTURE => {
-            bail!(
-                "That's too big: {} MB at most.",
-                LARGEST_PICTURE / 1024 / 1024
-            )
+        Some(there) if there.len() > largest => {
+            bail!("That's too big: {} MB at most.", largest / 1024 / 1024)
         }
         Some(there) if there.is_file() => Ok(()),
-        _ => bail!("There's no picture at {}.", file.display()),
+        _ => bail!("There's no file at {}.", file.display()),
     }
 }
 
@@ -31,7 +28,7 @@ impl Cup {
     pub(crate) async fn hang(&self, thing: &Thing, typed: &str) -> Result<String> {
         // The `cup` that is on reads it, from a folder of its own.
         let file = std::path::absolute(typed.trim())?;
-        good_file(&file)?;
+        good_file(&file, LARGEST_PICTURE)?;
         let what = thing.word.to_string();
         match self.through(Ask::Picture { what, file }).await? {
             Answer::Picture(Some(edited)) => settled(edited)?,

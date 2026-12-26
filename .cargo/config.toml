@@ -1,0 +1,3 @@
+# A Windows without anything installed doesn't have the C library's file.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

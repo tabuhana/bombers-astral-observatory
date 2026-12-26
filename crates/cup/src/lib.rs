@@ -22,6 +22,7 @@ mod places;
 mod profile;
 mod programs;
 mod recent;
+mod save;
 mod screens;
 mod sign_in;
 mod space;

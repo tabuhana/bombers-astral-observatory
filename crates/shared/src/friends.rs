@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Status;
@@ -34,6 +36,10 @@ pub struct Other {
     /// The version of a friend's picture, when they have one and show it to whoever asks.
     #[serde(default)]
     pub picture: Option<String>,
+    /// How a friend made their row look: `ROW`'s words, as in their profile. Only what
+    /// they show whoever asks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub look: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

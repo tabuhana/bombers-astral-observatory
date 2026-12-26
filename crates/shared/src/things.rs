@@ -18,6 +18,15 @@ enum Kind {
     Zone,
     Birthday,
     Account,
+    /// A few words by the picture.
+    Line,
+    /// The name of something in the set that comes with Bombers. Astral doesn't know
+    /// which there are, and a Bombers without it shows the plain one.
+    Choice,
+    /// The same, or a picture of their own.
+    Worn,
+    /// Up to so many.
+    Colors(usize),
 }
 
 pub const PICTURE: &str = "picture";
@@ -29,9 +38,20 @@ pub const BIRTHDAY: &str = "birthday";
 
 const LONGEST_WORDS: usize = 500;
 const LONGEST_ACCOUNT: usize = 100;
+const LONGEST_LINE: usize = 60;
+const LONGEST_CHOICE: usize = 40;
+
+/// What a friend's row in a list looks like.
+pub const ROW: [&str; 5] = [
+    "nameplate",
+    "decoration",
+    "name-font",
+    "name-effect",
+    "name-color",
+];
 
 /// In the order a profile shows them.
-pub const THINGS: [Thing; 18] = [
+pub const THINGS: [Thing; 27] = [
     thing(PICTURE, "Picture", Kind::Picture),
     thing(BANNER, "Banner", Kind::Picture),
     thing(ABOUT, "About", Kind::Words),
@@ -50,6 +70,15 @@ pub const THINGS: [Thing; 18] = [
     thing("github", "GitHub", Kind::Account),
     thing("steam", "Steam", Kind::Account),
     thing("discord", "Discord", Kind::Account),
+    thing("bubble", "Short line", Kind::Line),
+    thing("nameplate", "Nameplate", Kind::Worn),
+    thing("decoration", "Decoration", Kind::Worn),
+    thing("name-font", "Name font", Kind::Choice),
+    thing("name-effect", "Name effect", Kind::Choice),
+    thing("name-color", "Name color", Kind::Colors(1)),
+    thing("page-colors", "Page colors", Kind::Colors(2)),
+    thing("page-effect", "Page effect", Kind::Choice),
+    thing("frame", "Frame", Kind::Worn),
 ];
 
 const fn thing(word: &'static str, title: &'static str, kind: Kind) -> Thing {
@@ -63,11 +92,22 @@ impl Thing {
 
     /// Whether all friends see it until someone says otherwise.
     pub fn starts_shown(&self) -> bool {
-        matches!(self.kind, Kind::Words | Kind::Picture)
+        matches!(self.kind, Kind::Words | Kind::Picture) || self.is_look()
     }
 
     pub fn is_picture(&self) -> bool {
         self.kind == Kind::Picture
+    }
+
+    /// Whether it can be a picture of their own.
+    pub fn takes_picture(&self) -> bool {
+        matches!(self.kind, Kind::Picture | Kind::Worn)
+    }
+
+    /// Whether it only changes how the rest looks.
+    pub fn is_look(&self) -> bool {
+        use Kind::{Choice, Colors, Line, Worn};
+        matches!(self.kind, Line | Choice | Worn | Colors(_))
     }
 
     /// What was typed as it will be kept, or what's wrong with it.
@@ -85,6 +125,10 @@ impl Thing {
         match self.kind {
             Kind::Words => short(text, LONGEST_WORDS),
             Kind::Account => short(text.trim_start_matches('@'), LONGEST_ACCOUNT),
+            Kind::Line if text.contains('\n') => Err("That has to be one line.".to_string()),
+            Kind::Line => short(text, LONGEST_LINE),
+            Kind::Choice | Kind::Worn => choice(text),
+            Kind::Colors(most) => colors(text, most),
             Kind::Zone => zone(text),
             Kind::Birthday => birthday(text),
             Kind::Place => Err("A location has to be a real place.".to_string()),
@@ -98,6 +142,34 @@ fn short(text: &str, longest: usize) -> Result<String, String> {
         0 => Err("There's nothing there to save.".to_string()),
         long if long > longest => Err(format!("That's too long: {longest} characters at most.")),
         _ => Ok(text.to_string()),
+    }
+}
+
+// Never a dot: with one it's a picture.
+fn choice(typed: &str) -> Result<String, String> {
+    let name = typed.to_lowercase();
+    let good = name.len() <= LONGEST_CHOICE
+        && name.starts_with(|first: char| first.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|one| one.is_ascii_lowercase() || one.is_ascii_digit() || one == b'-');
+    match good {
+        true => Ok(name),
+        false => Err("That isn't a name from Bombers' set.".to_string()),
+    }
+}
+
+fn colors(typed: &str, most: usize) -> Result<String, String> {
+    let colors = typed.to_lowercase();
+    let colors: Vec<&str> = colors.split_whitespace().collect();
+    let good = |color: &&str| {
+        let digits = color.strip_prefix('#').unwrap_or_default();
+        digits.len() == 6 && digits.bytes().all(|one| one.is_ascii_hexdigit())
+    };
+    match (1..=most).contains(&colors.len()) && colors.iter().all(good) {
+        true => Ok(colors.join(" ")),
+        false if most == 1 => Err("A color looks like #7aa2f7.".to_string()),
+        false => Err(format!("Up to {most} colors, like #7aa2f7 #bb9af7.")),
     }
 }
 
@@ -163,6 +235,36 @@ mod tests {
     fn zones_are_ones_the_world_knows() {
         assert_eq!(good(TIMEZONE, "asia/tokyo").unwrap(), "Asia/Tokyo");
         assert!(good(TIMEZONE, "Termina/Clock_Town").is_err());
+    }
+
+    #[test]
+    fn a_look_is_only_names_and_colors() {
+        assert_eq!(good("nameplate", " Clover-2 ").unwrap(), "clover-2");
+        assert_eq!(good("name-color", "#7AA2F7").unwrap(), "#7aa2f7");
+        let two = "#7aa2f7 #bb9af7";
+        assert_eq!(good("page-colors", two).unwrap(), two);
+        assert_eq!(good("page-colors", "#7aa2f7").unwrap(), "#7aa2f7");
+        assert!(good("bubble", &"x".repeat(60)).is_ok());
+        for (word, bad) in [
+            ("nameplate", "01ABC.png"),
+            ("nameplate", "../clover"),
+            ("frame", "<b>neon"),
+            ("name-effect", ""),
+            ("page-effect", "2-stars"),
+            ("name-font", "https://bad"),
+            ("name-color", two),
+            ("name-color", "red"),
+            ("name-color", "#7aa2f"),
+            ("page-colors", "#7aa2f7 #bb9af7 #000000"),
+            ("page-colors", "url(bad)"),
+            ("bubble", "two\nlines"),
+            ("bubble", &"x".repeat(61)),
+        ] {
+            assert!(good(word, bad).is_err(), "{word} {bad}");
+        }
+        for word in ROW {
+            assert!(Thing::called(word).unwrap().is_look());
+        }
     }
 
     #[test]

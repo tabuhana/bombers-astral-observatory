@@ -24,6 +24,9 @@ enum Command {
         /// For Bombers: says and asks everything in lines of JSON
         #[arg(long, hide = true)]
         lines: bool,
+        /// Only when already signed in, so no browser ever opens
+        #[arg(long, hide = true, requires = "lines")]
+        signed_in: bool,
     },
     /// Disconnect. You stay signed in
     Off,
@@ -204,9 +207,14 @@ async fn run(command: Command) -> Result<()> {
         here: Arc::new(here),
     };
     let said = match command {
-        Command::On { lines: false } => cup.on().await?,
-        Command::On { lines: true } => {
-            let on = cup.on_in_lines(BufReader::new(stdin()), &print).await;
+        Command::On { lines: false, .. } => cup.on().await?,
+        Command::On {
+            lines: true,
+            signed_in,
+        } => {
+            let on = cup
+                .on_in_lines(BufReader::new(stdin()), &print, !signed_in)
+                .await;
             // Whoever is reading what's typed would hold up a usual end.
             std::process::exit(i32::from(!on));
         }

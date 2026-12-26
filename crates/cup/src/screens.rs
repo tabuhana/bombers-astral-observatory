@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use shared::{
-    Chat, Do, Friends, FromAstral, LookUp, Near, News, Outbox, ToAstral, Told, Unsent, Uploaded,
+    Chat, Do, Friends, FromAstral, LARGEST_FILE, LookUp, Near, News, Outbox, ToAstral, Told,
+    Unsent, Uploaded, With, safe_name,
 };
 use tokio::fs;
 use tokio::sync::{Notify, oneshot, watch};
@@ -31,7 +32,7 @@ pub struct Screens {
     now: Mutex<Now>,
     /// Whether it's known whose chats these are.
     known: watch::Sender<bool>,
-    /// Something is unsent or can go, so there may be a picture to upload.
+    /// Something is unsent or can go, so there may be a file to upload.
     more: Arc<Notify>,
 }
 
@@ -47,7 +48,7 @@ struct Now {
     chats_new: bool,
     recent: Recent,
     unsent: ToWrite,
-    /// What Astral calls the pictures of those that it has, by their mark.
+    /// What Astral calls the files of those that it has, by their mark.
     uploaded: HashMap<String, String>,
     more: Arc<Notify>,
     /// What was asked of Astral and isn't answered.
@@ -172,13 +173,15 @@ impl Screens {
                 words,
                 reply,
                 file,
-                picture: _,
+                with: _,
             } => {
                 // Right after `cup on` it takes Astral a moment to say.
                 let mut known = self.known.subscribe();
                 if !matches!(timeout(WAIT, known.wait_for(|is| *is)).await, Ok(Ok(_))) {
                     return trouble(AWAY);
                 }
+                let name = file.as_ref().and_then(|file| file.file_name());
+                let name = name.map(|name| safe_name(&name.to_string_lossy()));
                 let file = match file {
                     Some(file) => match self.copy(&mark, &file).await {
                         Ok(copy) => Some(copy),
@@ -192,6 +195,7 @@ impl Screens {
                     words,
                     reply,
                     file,
+                    name,
                     why: None,
                 })
             }
@@ -212,25 +216,25 @@ impl Screens {
         }
     }
 
-    async fn copy(&self, mark: &str, picture: &Path) -> Result<PathBuf> {
-        good_file(picture)?;
+    async fn copy(&self, mark: &str, file: &Path) -> Result<PathBuf> {
+        good_file(file, LARGEST_FILE)?;
         let place = self.now().unsent.place(mark);
         if let Some(folder) = place.parent() {
             fs::create_dir_all(folder).await?;
         }
-        fs::copy(picture, &place).await?;
+        fs::copy(file, &place).await?;
         Ok(place)
     }
 
-    /// Gives Astral the pictures of what isn't sent yet, for as long as `cup` is on.
+    /// Gives Astral the files of what isn't sent yet, for as long as `cup` is on.
     pub async fn upload(&self, astral: &Astral) {
         loop {
             let next = self.now().to_upload();
-            let Some((mark, file)) = next else {
+            let Some((mark, file, name)) = next else {
                 self.more.notified().await;
                 continue;
             };
-            match astral.upload(&file).await {
+            match astral.upload(&file, &name).await {
                 Ok(told) => self.now().uploaded(mark, told),
                 Err(_) => sleep(UPLOAD_AGAIN).await,
             }
@@ -364,20 +368,20 @@ impl Now {
         })
     }
 
-    fn to_upload(&self) -> Option<(String, PathBuf)> {
+    fn to_upload(&self) -> Option<(String, PathBuf, String)> {
         if !self.chats_new || self.line.is_none() {
             return None;
         }
-        let (mark, file) = self.unsent.to_upload(&self.uploaded)?;
-        Some((mark.to_string(), file.to_path_buf()))
+        let next = self.unsent.to_upload(&self.uploaded)?.clone();
+        Some((next.mark, next.file?, next.name.unwrap_or_default()))
     }
 
     fn uploaded(&mut self, mark: String, told: Uploaded) {
         match told {
             // With the line gone in between, it may wait there for too long.
             Uploaded::Done { .. } if self.line.is_none() => {}
-            Uploaded::Done { picture } => {
-                self.uploaded.insert(mark, picture);
+            Uploaded::Done { version } => {
+                self.uploaded.insert(mark, version);
                 self.send_next();
             }
             Uploaded::Wrong { why } => {
@@ -400,8 +404,12 @@ impl Now {
         };
         let ask = self.number();
         self.asked.insert(ask, Asked::Unsent(next.mark.clone()));
+        let with = self.uploaded.get(&next.mark).map(|version| With {
+            version: version.clone(),
+            name: next.name.unwrap_or_default(),
+        });
         let what = Do::Write {
-            picture: self.uploaded.get(&next.mark).cloned(),
+            with,
             friend: next.friend,
             mark: next.mark,
             words: next.words,

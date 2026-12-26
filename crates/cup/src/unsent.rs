@@ -22,8 +22,8 @@ struct List {
 
 pub struct ToWrite {
     file: PathBuf,
-    /// Copies of the pictures that go along, so theirs can be moved or deleted.
-    pictures: PathBuf,
+    /// Copies of what goes along, so theirs can be moved or deleted.
+    files: PathBuf,
     list: List,
 }
 
@@ -33,28 +33,24 @@ impl ToWrite {
         let list = fs::read(&file).ok();
         let list = list.and_then(|list| serde_json::from_slice(&list).ok());
         let list: List = list.unwrap_or_default();
-        let pictures = folder.join("unsent");
-        let here = Self {
-            file,
-            pictures,
-            list,
-        };
+        let files = folder.join("unsent");
+        let here = Self { file, files, list };
         here.tidy();
         here
     }
 
-    /// Where the copy of a picture goes. A mark can be anything, and this is a file.
+    /// Where the copy of a file goes. A mark can be anything, and this is a file.
     pub fn place(&self, mark: &str) -> PathBuf {
         let name = Sha256::digest(mark);
         let name: String = name.iter().map(|byte| format!("{byte:02x}")).collect();
-        self.pictures.join(name)
+        self.files.join(name)
     }
 
     /// What was left when this computer went off halfway.
     fn tidy(&self) {
         let used = self.all().iter().filter_map(|one| one.file.as_deref());
         let used: HashSet<&OsStr> = used.filter_map(Path::file_name).collect();
-        for there in fs::read_dir(&self.pictures).into_iter().flatten().flatten() {
+        for there in fs::read_dir(&self.files).into_iter().flatten().flatten() {
             if !used.contains(there.file_name().as_os_str()) {
                 let _ = fs::remove_file(there.path());
             }
@@ -95,7 +91,7 @@ impl ToWrite {
         kept.map(|()| true)
     }
 
-    /// The next to send. One whose picture Astral doesn't have yet only holds up what goes
+    /// The next to send. One whose file Astral doesn't have yet only holds up what goes
     /// to the same friend.
     pub fn next(&self, uploaded: &HashMap<String, String>) -> Option<&Unsent> {
         let mut held = HashSet::new();
@@ -111,14 +107,12 @@ impl ToWrite {
         })
     }
 
-    /// The next whose picture Astral doesn't have yet.
-    pub fn to_upload(&self, uploaded: &HashMap<String, String>) -> Option<(&str, &Path)> {
-        self.all().iter().find_map(|one| match &one.file {
-            Some(file) if one.why.is_none() && !uploaded.contains_key(&one.mark) => {
-                Some((one.mark.as_str(), file.as_path()))
-            }
-            _ => None,
-        })
+    /// The next whose file Astral doesn't have yet.
+    pub fn to_upload(&self, uploaded: &HashMap<String, String>) -> Option<&Unsent> {
+        let waits = |one: &&Unsent| {
+            one.file.is_some() && one.why.is_none() && !uploaded.contains_key(&one.mark)
+        };
+        self.all().iter().find(waits)
     }
 
     pub fn forget(&mut self, mark: &str) -> Result<()> {
@@ -156,6 +150,7 @@ mod tests {
             words: "dinner?".to_string(),
             reply: None,
             file: None,
+            name: None,
             why: None,
         }
     }
@@ -215,8 +210,7 @@ mod tests {
 
         let mut uploaded = HashMap::new();
         assert_eq!(unsent.next(&uploaded).unwrap().mark, "3");
-        let picture = unsent.to_upload(&uploaded);
-        assert_eq!(picture, Some(("../1", copy.as_path())));
+        assert_eq!(unsent.to_upload(&uploaded).unwrap().mark, "../1");
         uploaded.insert("../1".to_string(), "01A.png".to_string());
         assert_eq!(unsent.next(&uploaded).unwrap().mark, "../1");
         assert!(unsent.to_upload(&uploaded).is_none());

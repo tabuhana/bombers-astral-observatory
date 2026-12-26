@@ -3,6 +3,7 @@
 mod admin;
 mod device;
 mod emoji;
+mod files;
 mod friends;
 mod library;
 mod lobbies;
@@ -23,6 +24,7 @@ use serde::{Deserialize, Serialize};
 pub use admin::{ADMIN, Decide, Decided, Everyone, Role, Someone};
 pub use device::{Device, Kind};
 pub use emoji::good_emoji;
+pub use files::{FILE_STAYS, LARGEST_FILE, safe_name};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use library::{
     FILES, LARGEST_LIST, LIBRARY, LIBRARY_KEY, LIST, List, Missing, Need, Sealed, Version,
@@ -33,8 +35,9 @@ pub use lobbies::{
     MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,
 };
 pub use messages::{
-    Chat, Do, LONGEST_MESSAGE, LookUp, MESSAGE_PICTURES, MOST_EMOJI, MOST_PINS, MOST_REACTIONS,
-    Match, Message, Near, PAGE, Page, Picture, Reaction, Reply, Told, Unsent, Uploaded,
+    Attached, Chat, Do, LONGEST_MESSAGE, LookUp, MESSAGE_FILES, MESSAGE_PICTURES, MOST_EMOJI,
+    MOST_PINS, MOST_REACTIONS, Match, Message, Near, PAGE, Page, Picture, Reaction, Reply, Told,
+    Unsent, Uploaded, With,
 };
 pub use name::good_name;
 pub use news::News;
@@ -46,7 +49,7 @@ use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
 pub use space::{SPACE, Space, Takes, size};
 pub use status::{STATUS, Status};
-pub use things::{ABOUT, BANNER, BIRTHDAY, LOCATION, PICTURE, THINGS, TIMEZONE, Thing};
+pub use things::{ABOUT, BANNER, BIRTHDAY, LOCATION, PICTURE, ROW, THINGS, TIMEZONE, Thing};
 
 /// Where a browser goes to sign in, with `Start` in the address.
 pub const SIGN_IN: &str = "/sign-in";

@@ -10,8 +10,8 @@ use axum::routing::{get, post, put};
 use axum::serve::ListenerExt;
 use bucket::Bucket;
 use shared::{
-    ADMIN, CLAIM, CONNECT, FRIENDS, LIBRARY, MESSAGE_PICTURES, PICTURES, PLACES, PROFILE, SIGN_IN,
-    SPACE, STATUS, Start,
+    ADMIN, CLAIM, CONNECT, FRIENDS, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES, PICTURES, PLACES,
+    PROFILE, SIGN_IN, SPACE, STATUS, Start,
 };
 use tokio::net::TcpListener;
 use tower_http::timeout::TimeoutLayer;
@@ -24,7 +24,7 @@ use crate::library::{self, Library};
 use crate::limit::{Limit, limit};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
-use crate::message_pictures;
+use crate::message_files;
 use crate::messages::Messages;
 use crate::news::News;
 use crate::one_use::OneUse;
@@ -41,6 +41,7 @@ use crate::store::Store;
 const LONGEST: Duration = Duration::from_secs(30);
 // A big one, over a slow line.
 const LONGEST_PICTURE: Duration = Duration::from_secs(2 * 60);
+const LONGEST_FILE: Duration = Duration::from_secs(10 * 60);
 const BIGGEST: usize = 16 * 1024;
 const AT_DISCORD: Duration = Duration::from_secs(10 * 60);
 // Long enough to think of a name.
@@ -187,12 +188,17 @@ fn routes(astral: Arc<Astral>) -> Router {
                     &format!("{PICTURES}/{{person}}/{{version}}"),
                     get(pictures::get),
                 )
-                .route(MESSAGE_PICTURES, put(message_pictures::put))
-                .route(
-                    &format!("{MESSAGE_PICTURES}/{{friend}}/{{version}}"),
-                    get(message_pictures::get),
-                )
+                .route(MESSAGE_PICTURES, put(message_files::put_picture))
                 .layer(within(LONGEST_PICTURE)),
+        )
+        .merge(
+            Router::new()
+                .route(MESSAGE_FILES, put(message_files::put))
+                .route(
+                    &format!("{MESSAGE_FILES}/{{friend}}/{{version}}"),
+                    get(message_files::get),
+                )
+                .layer(within(LONGEST_FILE)),
         )
         .layer(DefaultBodyLimit::max(BIGGEST))
         .layer(from_fn_with_state(astral.clone(), limit))

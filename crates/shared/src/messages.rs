@@ -25,9 +25,10 @@ pub struct Message {
     pub mark: String,
     /// Higher at every change in this chat. Of two of the same message, the higher counts.
     pub changed: u64,
-    /// None when it was deleted, and empty when there's only a picture.
+    /// None when it was deleted, and empty when there's only a picture or a file.
     pub words: Option<String>,
     pub picture: Option<Picture>,
+    pub file: Option<Attached>,
     pub edited: bool,
     pub pinned: bool,
     pub reply: Option<Reply>,
@@ -42,6 +43,8 @@ pub struct Reply {
     /// The beginning of it. None when it was deleted.
     pub words: Option<String>,
     pub picture: Option<Picture>,
+    /// The name of the file in it.
+    pub file: Option<String>,
 }
 
 /// A picture in a message. What a version shows never changes.
@@ -53,22 +56,27 @@ pub struct Picture {
     pub high: u32,
 }
 
-impl Reply {
-    pub fn to(at: u64, by: &str, words: Option<&str>, picture: Option<Picture>) -> Self {
-        Self {
-            at,
-            by: by.to_string(),
-            words: words.map(|words| words.chars().take(SHORT).collect()),
-            picture,
-        }
-    }
+/// A file in a message. It is never opened by itself.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attached {
+    pub version: String,
+    pub name: String,
+    pub size: u64,
+    /// When it leaves Astral, in seconds since 1970.
+    pub until: i64,
 }
 
 impl Message {
     /// How an answer to it shows it.
     pub fn as_reply(&self) -> Reply {
-        let picture = self.picture.clone();
-        Reply::to(self.at, &self.by, self.words.as_deref(), picture)
+        let words = self.words.as_ref();
+        Reply {
+            at: self.at,
+            by: self.by.clone(),
+            words: words.map(|words| words.chars().take(SHORT).collect()),
+            picture: self.picture.clone(),
+            file: self.file.as_ref().map(|file| file.name.clone()),
+        }
     }
 }
 
@@ -94,6 +102,14 @@ pub struct Chat {
     pub changed: u64,
 }
 
+/// What goes along with a message.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct With {
+    /// What Astral called it in `Uploaded`.
+    pub version: String,
+    pub name: String,
+}
+
 /// What can be done in a chat. `friend` is always the id of the other one.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "kebab-case")]
@@ -105,12 +121,12 @@ pub enum Do {
         words: String,
         #[serde(default)]
         reply: Option<u64>,
-        /// A picture on this computer to send along. Only `cup` knows of those.
+        /// A picture or file on this computer to send along. Only `cup` knows of those.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<PathBuf>,
-        /// What Astral called it in `Uploaded`.
+        /// The same, once Astral has it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        picture: Option<String>,
+        with: Option<With>,
     },
     Edit {
         friend: String,
@@ -212,9 +228,11 @@ fn page() -> usize {
     PAGE
 }
 
-/// Where a picture for a message is put before the message, and gotten from after: under
-/// it, by the friend's id and then the version.
+/// Where a picture for a message is put, before the message.
 pub const MESSAGE_PICTURES: &str = "/messages/pictures";
+/// The same for a file. Both are gotten from under it, by the friend's id and then the
+/// version.
+pub const MESSAGE_FILES: &str = "/messages/files";
 
 /// How putting one there went.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -222,7 +240,7 @@ pub const MESSAGE_PICTURES: &str = "/messages/pictures";
 pub enum Uploaded {
     /// It waits an hour for its message.
     Done {
-        picture: String,
+        version: String,
     },
     Wrong {
         why: String,
@@ -262,9 +280,11 @@ pub struct Unsent {
     pub friend: String,
     pub words: String,
     pub reply: Option<u64>,
-    /// `cup`'s own copy of the picture that goes with it.
+    /// `cup`'s own copy of the picture or file that goes with it, and its real name.
     #[serde(default)]
     pub file: Option<PathBuf>,
+    #[serde(default)]
+    pub name: Option<String>,
     /// None while it's still being tried.
     pub why: Option<String>,
 }
@@ -281,7 +301,7 @@ macro_rules! says_nothing {
 }
 
 says_nothing!(
-    Message, Reply, Picture, Reaction, Chat, Do, LookUp, Page, Told, Match, Unsent
+    Message, Reply, Picture, Attached, With, Reaction, Chat, Do, LookUp, Page, Told, Match, Unsent
 );
 
 #[cfg(test)]

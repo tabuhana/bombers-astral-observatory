@@ -12,7 +12,7 @@ mod limit;
 mod lobbies;
 mod lobby;
 mod lobby_file;
-mod message_pictures;
+mod message_files;
 mod messages;
 mod news;
 mod one_use;

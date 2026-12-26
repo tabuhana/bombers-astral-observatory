@@ -30,6 +30,8 @@ pub enum How {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum NotOn {
+    /// Signing in is needed first, and wasn't allowed.
+    SignedOut,
     /// Nobody signed in for ten minutes.
     Nobody,
     TurnedDown,
@@ -39,6 +41,7 @@ pub enum NotOn {
 impl fmt::Display for NotOn {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
+            Self::SignedOut => "You aren't signed in",
             Self::Nobody => "Nobody signed in",
             Self::TurnedDown => "Signing in didn't work",
             Self::NoAstral => "Astral can't be reached",
@@ -48,6 +51,10 @@ impl fmt::Display for NotOn {
 
 /// Whoever is signing in, at a terminal or a screen.
 pub(crate) trait Guest {
+    /// Whether they may be asked to sign in.
+    fn is_there(&self) -> bool {
+        true
+    }
     /// This page is open in their browser.
     fn browser(&self, page: &str);
     /// What they want to be called, or None for the suggested name. `why` is what was
@@ -82,6 +89,9 @@ impl Cup {
             && let Some(on) = self.begin(&key, How::Back).await?
         {
             return Ok(on);
+        }
+        if !guest.is_there() {
+            bail!(NotOn::SignedOut);
         }
         let (key, new) = self.sign_in(guest).await?;
         let save = key.clone();

@@ -33,6 +33,7 @@ const WAIT: Duration = Duration::from_secs(5);
 const WAIT_FOR_ASTRAL: Duration = Duration::from_secs(15);
 // And pictures two minutes.
 const WAIT_FOR_PICTURE: Duration = Duration::from_secs(125);
+const WAIT_FOR_FILE: Duration = Duration::from_secs(605);
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -74,12 +75,21 @@ pub enum Ask {
         version: String,
         to: PathBuf,
     },
+    /// Saves a file from a chat in a folder of this computer, under its own name or the
+    /// next that is free.
+    SaveFromChat {
+        friend: String,
+        version: String,
+        name: String,
+        folder: PathBuf,
+    },
 }
 
 impl Ask {
     fn wait(&self) -> Duration {
         match self {
             Self::Picture { .. } | Self::See { .. } | Self::SeeInChat { .. } => WAIT_FOR_PICTURE,
+            Self::SaveFromChat { .. } => WAIT_FOR_FILE,
             _ => WAIT_FOR_ASTRAL,
         }
     }
@@ -105,6 +115,8 @@ pub enum Answer {
     /// None while Astral has nowhere to keep pictures.
     Picture(Option<Edited>),
     Seen(bool),
+    /// Where it is now. None when it isn't there any more, or not now.
+    Saved(Option<PathBuf>),
     Space(Space),
     /// None when they aren't an admin.
     Everyone(Option<Everyone>),

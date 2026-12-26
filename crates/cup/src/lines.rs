@@ -43,6 +43,7 @@ struct Picked {
 
 struct Screen<'a> {
     says: &'a dyn Fn(String),
+    signs_in: bool,
     picks: Mutex<UnboundedReceiver<String>>,
 }
 
@@ -53,6 +54,10 @@ impl Screen<'_> {
 }
 
 impl Guest for Screen<'_> {
+    fn is_there(&self) -> bool {
+        self.signs_in
+    }
+
     fn browser(&self, page: &str) {
         self.tell(&Told::Browser { address: page });
     }
@@ -67,15 +72,21 @@ impl Guest for Screen<'_> {
 }
 
 impl Cup {
-    /// Whether it's on. Stops as soon as `hears` ends.
+    /// Whether it's on. Stops as soon as `hears` ends. Without `signs_in` it never opens
+    /// a browser.
     pub async fn on_in_lines(
         &self,
         hears: impl AsyncBufRead + Unpin,
         says: &dyn Fn(String),
+        signs_in: bool,
     ) -> bool {
         let (sends, picks) = unbounded_channel();
         let picks = Mutex::new(picks);
-        let screen = Screen { says, picks };
+        let screen = Screen {
+            says,
+            signs_in,
+            picks,
+        };
         let went = tokio::select! {
             went = self.on_with(&screen) => went,
             () = pass_on(hears, sends) => return false,

@@ -552,3 +552,37 @@ async fn a_face_is_in_the_list_of_friends_who_may_see_it() {
     anju.edits(show(&["close"])).await;
     assert_eq!(his.next().await.offline[0].picture, Some(version));
 }
+
+#[tokio::test]
+async fn how_a_friend_made_their_row_look_is_in_the_list() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let cremia = Someone::new(&fake, "Cremia").await;
+    anju.adds(&cremia).await;
+    let mut his = kafei.watches().await;
+    assert!(his.next().await.offline[0].look.is_empty());
+
+    for (what, text) in [("name-font", "Rune"), ("frame", "neon")] {
+        let what = what.to_string();
+        let text = text.to_string();
+        anju.edits(Edit::Fill { what, text }).await;
+    }
+    let look = his.next().await.offline[0].look.clone();
+    assert_eq!(
+        look.into_iter().collect::<Vec<_>>(),
+        [("name-font".to_string(), "rune".to_string())]
+    );
+    assert!(cremia.sees().await.asking[0].look.is_empty(), "only asked");
+    let hide = Edit::Show {
+        what: "name-font".to_string(),
+        to: Shown {
+            everyone: false,
+            groups: Vec::new(),
+        },
+    };
+    anju.edits(hide).await;
+    let hidden = async { while !his.next().await.offline[0].look.is_empty() {} };
+    tokio::time::timeout(std::time::Duration::from_secs(10), hidden)
+        .await
+        .expect("it still shows");
+}

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -53,7 +54,7 @@ pub async fn edit(
         Edit::Live { number } => astral.places.numbered(number).await?,
         _ => None,
     };
-    let takes_off = matches!(edit, Edit::Clear { .. });
+    let takes_off = matches!(edit, Edit::Clear { .. } | Edit::Fill { .. });
     let me = session.person.id;
     let went = astral.store.edit(me.clone(), edit, place).await?;
     if takes_off {
@@ -272,6 +273,7 @@ fn members(db: &Connection, me: &str, group: &str) -> Result<Vec<Other>> {
             since: row.get(2)?,
             status: None,
             picture: None,
+            look: BTreeMap::new(),
         })
     })?;
     Ok(members.collect::<rusqlite::Result<_>>()?)

@@ -38,6 +38,8 @@ pub enum News {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::{Other, Status};
 
@@ -52,6 +54,7 @@ mod tests {
             since: 1,
             status: Some(Status::Online),
             picture: Some("1.png".to_string()),
+            look: BTreeMap::from([("name-font".to_string(), "rune".to_string())]),
         };
         let friends = News::Friends(Friends {
             code: "1234-5678-9012-3456".to_string(),
@@ -62,7 +65,7 @@ mod tests {
             asked: Vec::new(),
             blocked: Vec::new(),
         });
-        let line = r#"{"says":"friends","code":"1234-5678-9012-3456","status":"online","online":[{"id":"a","name":"Anju","since":1,"status":"online","picture":"1.png"}],"offline":[],"asking":[],"asked":[],"blocked":[]}"#;
+        let line = r#"{"says":"friends","code":"1234-5678-9012-3456","status":"online","online":[{"id":"a","name":"Anju","since":1,"status":"online","picture":"1.png","look":{"name-font":"rune"}}],"offline":[],"asking":[],"asked":[],"blocked":[]}"#;
         assert_eq!(serde_json::to_string(&friends).unwrap(), line);
         assert_eq!(serde_json::from_str::<News>(line).unwrap(), friends);
     }

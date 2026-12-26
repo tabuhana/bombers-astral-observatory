@@ -1,7 +1,7 @@
 #!/bin/bash
-# Typed astral-messages, as root: hands over what somebody wrote and was written, for
-# when a law asks. Every use is written down in Astral's data.
-#   astral-messages <friend code> --why "the reason"
+# Typed astral-messages, as root: hands over what somebody wrote and was written.
+# Only for whoever owns this Astral. Every use is written down in Astral's data.
+#   astral-messages <friend code>
 #   astral-messages key        shows the key that opens them, to keep a copy of it
 #   astral-messages key back   puts that copy back, when this VPS lost its own
 set -euo pipefail

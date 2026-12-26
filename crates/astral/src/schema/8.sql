@@ -37,22 +37,25 @@ CREATE TABLE messages (
 CREATE UNIQUE INDEX sent_once ON messages (writer, chat, mark);
 CREATE INDEX pins ON messages (chat, at) WHERE pinned;
 
--- A picture that waits for its message has no `chat` and no `at`, and is in `leaving` for
--- as long. The file is encrypted.
-CREATE TABLE message_pictures (
+-- A picture or a file in a message. One that waits for its message has no `chat` and no
+-- `at`, and is in `leaving` for as long. Only a file has `until`, and its name is with the
+-- words. What lies in the bucket is encrypted.
+CREATE TABLE message_files (
     version TEXT PRIMARY KEY,
     file TEXT NOT NULL UNIQUE,
     person TEXT NOT NULL REFERENCES people,
     chat INTEGER,
     at INTEGER,
-    wide INTEGER NOT NULL,
-    high INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    wide INTEGER,
+    high INTEGER,
+    until INTEGER,
     FOREIGN KEY (chat, at) REFERENCES messages
 ) STRICT, WITHOUT ROWID;
 
-CREATE UNIQUE INDEX picture_of ON message_pictures (chat, at);
+CREATE UNIQUE INDEX file_of ON message_files (chat, at);
 
-CREATE TRIGGER message_picture_gone AFTER DELETE ON message_pictures
+CREATE TRIGGER message_file_gone AFTER DELETE ON message_files
 BEGIN
     INSERT OR REPLACE INTO leaving (file, after) VALUES (OLD.file, 0);
 END;
@@ -70,7 +73,7 @@ CREATE TABLE handed_over (
     with_person TEXT,
     since TEXT,
     until TEXT,
-    why TEXT NOT NULL,
+    why TEXT,
     messages INTEGER NOT NULL
 ) STRICT;
 

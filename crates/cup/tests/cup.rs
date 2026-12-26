@@ -206,7 +206,7 @@ async fn a_picture_and_a_friend_who_opens_it() {
     let typed = file.to_string_lossy().to_string();
 
     let told = anju.cup.fill(picture, &typed).await.unwrap_err();
-    assert!(told.to_string().starts_with("There's no picture at"));
+    assert!(told.to_string().starts_with("There's no file at"));
     std::fs::write(&file, "words").unwrap();
     let told = anju.cup.fill(picture, &typed).await.unwrap_err();
     assert!(told.to_string().contains("can't be opened"), "{told}");
@@ -767,7 +767,7 @@ async fn writes(computer: &Computer, friend: &str, mark: &str) {
         words: format!("mask {mark}"),
         reply: None,
         file: None,
-        picture: None,
+        with: None,
     };
     assert_eq!(does(computer, what).await, None);
 }
@@ -875,10 +875,10 @@ async fn a_picture_goes_along_even_when_it_is_deleted_here_meanwhile() {
         words: String::new(),
         reply: None,
         file: Some(file.to_path_buf()),
-        picture: None,
+        with: None,
     };
     let why = does(&kafei, share("0", &file)).await.unwrap();
-    assert!(why.starts_with("There's no picture at"), "{why}");
+    assert!(why.starts_with("There's no file at"), "{why}");
 
     std::fs::write(&file, DOT).unwrap();
     fake.bucket.down.store(true, Ordering::SeqCst);
@@ -886,7 +886,7 @@ async fn a_picture_goes_along_even_when_it_is_deleted_here_meanwhile() {
     std::fs::remove_file(&file).unwrap();
     let refused = |news| waiting(news).filter(|all| all.iter().any(|one| one.why.is_some()));
     let all = chats(&mut screen, refused).await;
-    let away = "Astral can't take pictures right now. Try again later.";
+    let away = "Astral can't take files right now. Try again later.";
     assert_eq!(all[0].why.as_deref(), Some(away));
     let copy = all[0].file.clone().unwrap();
     assert_eq!(std::fs::read(&copy).unwrap(), DOT);
@@ -900,6 +900,7 @@ async fn a_picture_goes_along_even_when_it_is_deleted_here_meanwhile() {
     chats(&mut screen, |news| waiting(news).filter(Vec::is_empty)).await;
     assert!(!copy.exists());
 
+    let his_id = his.clone();
     let see = Ask::SeeInChat {
         friend: his,
         version: first.picture.unwrap().version,
@@ -908,6 +909,23 @@ async fn a_picture_goes_along_even_when_it_is_deleted_here_meanwhile() {
     let seen = ask(&anju.cup.home, &see).await.unwrap();
     assert_eq!(seen, Some(Answer::Seen(true)));
     assert!(std::fs::read(&file).unwrap().starts_with(b"\x89PNG"));
+
+    let letter = folder.path().join("letter.txt");
+    std::fs::write(&letter, "To Kafei").unwrap();
+    assert_eq!(does(&kafei, share("3", &letter)).await, None);
+    let with_file = |news| message(news).and_then(|one| one.file);
+    let there = chats(&mut inn, with_file).await;
+    assert_eq!((there.name.as_str(), there.size), ("letter.txt", 8));
+    let save = Ask::SaveFromChat {
+        friend: his_id,
+        version: there.version,
+        name: there.name,
+        folder: folder.path().to_path_buf(),
+    };
+    let saved = ask(&anju.cup.home, &save).await.unwrap();
+    let place = folder.path().join("letter (2).txt");
+    assert_eq!(saved, Some(Answer::Saved(Some(place.clone()))));
+    assert_eq!(std::fs::read_to_string(place).unwrap(), "To Kafei");
 }
 
 #[tokio::test]
@@ -999,11 +1017,18 @@ async fn a_screen_hears_of_friends_and_of_the_line() {
 /// What a screen is told while `cup` turns on, and whether it did. It answers each
 /// question with the next of `picks`, and closes when there is none.
 async fn signs_in(computer: &Computer, picks: &[Value]) -> (Vec<Value>, bool) {
+    turns_on_for(computer, picks, true).await
+}
+
+async fn turns_on_for(computer: &Computer, picks: &[Value], signs_in: bool) -> (Vec<Value>, bool) {
     let (mut types, hears) = duplex(1024);
     let (sends, mut told) = tokio::sync::mpsc::unbounded_channel();
     let says = move |line: String| sends.send(line).unwrap();
     let cup = computer.cup.clone();
-    let on = async move { cup.on_in_lines(BufReader::new(hears), &says).await };
+    let on = async move {
+        cup.on_in_lines(BufReader::new(hears), &says, signs_in)
+            .await
+    };
     let screen = async move {
         let (mut all, mut picks) = (Vec::new(), picks.iter());
         while let Some(line) = told.recv().await {
@@ -1031,6 +1056,11 @@ async fn signs_in(computer: &Computer, picks: &[Value]) -> (Vec<Value>, bool) {
 async fn signing_in_from_a_screen() {
     let fake = Fake::start().await;
     let computer = Computer::new(&fake.url(""));
+    let out = json!({"now": "not", "why": "signed-out", "text": "You aren't signed in."});
+    assert_eq!(
+        turns_on_for(&computer, &[], false).await,
+        (vec![out], false)
+    );
     let (told, on) = signs_in(&computer, &[]).await;
     assert!(!on, "on without a name");
     assert_eq!(told.last().unwrap()["now"], "name");
@@ -1059,7 +1089,8 @@ async fn signing_in_from_a_screen() {
     let already = [json!({"now": "on", "name": "Innkeeper", "new": false})];
     assert_eq!(signs_in(&computer, &[]).await, (already.to_vec(), true));
     computer.off().await;
-    assert_eq!(signs_in(&computer, &[]).await, (already.to_vec(), true));
+    let quiet = turns_on_for(&computer, &[], false).await;
+    assert_eq!(quiet, (already.to_vec(), true));
 }
 
 #[tokio::test]

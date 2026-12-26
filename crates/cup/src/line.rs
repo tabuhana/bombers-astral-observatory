@@ -23,6 +23,7 @@ const SILENT_PLAYING: Duration = Duration::from_secs(6);
 pub struct Line {
     pub name: String,
     socket: WebSocket,
+    out: Arc<ToSend>,
 }
 
 impl Line {
@@ -34,13 +35,16 @@ impl Line {
             .context(NotOn::NoAstral)
     }
 
+    /// Before any program can ask, or it would hear that there's no line.
+    pub fn is_there(&self, programs: &Programs) {
+        programs.connected(self.out.clone());
+    }
+
     /// Returns when the line is gone.
     pub async fn hold(self, programs: &Programs) {
         let (sends, hears) = self.socket.split();
-        let out = Arc::new(ToSend::default());
-        programs.connected(out.clone());
         tokio::select! {
-            () = send(sends, &out) => {}
+            () = send(sends, &self.out) => {}
             () = until_silent(hears, programs) => {}
         }
         programs.disconnected();
@@ -60,7 +64,8 @@ async fn reach(astral: &Url, key: &str) -> Result<Option<Line>> {
             let FromAstral::Hello { name } = serde_json::from_str(&said)? else {
                 bail!("it didn't say hello");
             };
-            return Ok(Some(Line { name, socket }));
+            let out = Arc::default();
+            return Ok(Some(Line { name, socket, out }));
         }
     }
     bail!("it hung up")

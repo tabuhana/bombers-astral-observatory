@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -7,7 +8,7 @@ use axum::http::StatusCode;
 use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
 };
-use shared::{Change, Changed, Friends, Other, PICTURE, Status, friend_code};
+use shared::{Change, Changed, Friends, Other, PICTURE, ROW, Status, friend_code};
 
 use crate::app::Astral;
 use crate::problem::Problem;
@@ -97,7 +98,7 @@ impl Store {
             let (code, status) = db.query_row(mine, [&me], |row| {
                 Ok((row.get(0)?, row.get::<_, String>(1)?))
             })?;
-            let everyone = others(
+            let mut everyone = others(
                 &db,
                 &me,
                 &format!(
@@ -107,6 +108,12 @@ impl Store {
                      ) AS picture FROM friends WHERE person = ?1"
                 ),
             )?;
+            for (friend, what, text) in looks(&db, &me)? {
+                let mut friends = everyone.iter_mut().map(|(other, _)| other);
+                if let Some(friend) = friends.find(|other| other.id == friend) {
+                    friend.look.insert(what, text);
+                }
+            }
             let only = |who| -> Result<Vec<Other>> {
                 let who = format!("SELECT id, since, NULL AS picture FROM ({who})");
                 let others = others(&db, &me, &who)?;
@@ -290,6 +297,7 @@ fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<(Other, Status)>> 
             since: row.get(2)?,
             status: None,
             picture: row.get(4)?,
+            look: BTreeMap::new(),
         };
         Ok((other, row.get::<_, String>(3)?))
     })?;
@@ -299,6 +307,18 @@ fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<(Other, Status)>> 
             Ok((other, known(&status)?))
         })
         .collect()
+}
+
+/// How their friends' rows look, as far as they see it.
+fn looks(db: &Connection, me: &str) -> Result<Vec<(String, String, String)>> {
+    let row = ROW.map(|word| format!("'{word}'")).join(", ");
+    let mut rows = db.prepare_cached(&format!(
+        "SELECT profile.person, what, text FROM friends
+         JOIN profile ON profile.person = friends.friend
+         WHERE friends.person = ?1 AND what IN ({row}) AND {SHOWN}"
+    ))?;
+    let looks = rows.query_map([me, me], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+    Ok(looks.collect::<rusqlite::Result<_>>()?)
 }
 
 fn known(status: &str) -> Result<Status> {

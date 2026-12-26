@@ -118,6 +118,7 @@ mod tests {
             changed,
             words: words.map(str::to_string),
             picture: None,
+            file: None,
             edited: false,
             pinned: false,
             reply: None,

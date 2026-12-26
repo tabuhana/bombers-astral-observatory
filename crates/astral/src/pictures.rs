@@ -10,7 +10,7 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::response::{IntoResponse, Response};
 use bucket::Bucket;
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
-use shared::{Edited, LARGEST_PICTURE, PICTURE, Thing, picture_type};
+use shared::{BANNER, Edited, LARGEST_PICTURE, PICTURE, Thing, picture_type};
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
@@ -25,8 +25,13 @@ use crate::store::{Session, Store, now, whole};
 
 const PICTURE_DOTS: u32 = 1024;
 const BANNER_DOTS: u32 = 2048;
+const LARGEST_WORN: u64 = 2 * 1024 * 1024;
 // Each can hold a whole picture in memory while it arrives.
 const ARRIVING: usize = 4;
+// Files can come slowly, and shouldn't hold up pictures.
+const FILES: usize = 4;
+// Each is in memory until its last byte is out.
+const GIVING: usize = 8;
 const TIDY_AGAIN: Duration = Duration::from_secs(60 * 60);
 // Far longer than putting one up can take.
 pub const NEVER_CAME: i64 = 60 * 60;
@@ -36,6 +41,8 @@ const KEEP: &str = "private, max-age=31536000, immutable";
 pub struct Pictures {
     pub bucket: Option<Bucket>,
     arriving: Semaphore,
+    pub files: Semaphore,
+    pub giving: Arc<Semaphore>,
     // A big photo takes a lot of memory for a moment.
     making: Semaphore,
     left: Notify,
@@ -46,13 +53,15 @@ impl Pictures {
         Self {
             bucket,
             arriving: Semaphore::new(ARRIVING),
+            files: Semaphore::new(FILES),
+            giving: Arc::new(Semaphore::new(GIVING)),
             making: Semaphore::new(1),
             left: Notify::new(),
         }
     }
 
     /// Takes what someone sends and makes a picture of it that fits in a square of `most`.
-    pub async fn make(&self, body: Body, most: u32) -> Result<Result<Made, NotMade>> {
+    pub async fn make(&self, body: Body, most: u32, largest: u64) -> Result<Result<Made, NotMade>> {
         let given = {
             let _turn = self.arriving.acquire().await?;
             to_bytes(body, LARGEST_PICTURE as usize).await
@@ -61,7 +70,7 @@ impl Pictures {
             return Ok(Err(NotMade::TooLarge));
         };
         let _turn = self.making.acquire().await?;
-        let made = spawn_blocking(move || remake(&given, most, LARGEST_PICTURE as usize));
+        let made = spawn_blocking(move || remake(&given, most, largest as usize));
         Ok(made.await?.map_err(NotMade::Wrong))
     }
 
@@ -84,18 +93,20 @@ pub async fn put(
     Path(what): Path<String>,
     body: Body,
 ) -> Result<Result<Json<Edited>, StatusCode>, Problem> {
-    let Some(thing) = Thing::called(&what).filter(|thing| thing.is_picture()) else {
+    let Some(thing) = Thing::called(&what).filter(|thing| thing.takes_picture()) else {
         return Ok(Err(StatusCode::NOT_FOUND));
     };
     let pictures = &astral.pictures;
     let Some(bucket) = &pictures.bucket else {
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     };
-    let most = match thing.word {
-        PICTURE => PICTURE_DOTS,
-        _ => BANNER_DOTS,
+    let (most, largest) = match thing.word {
+        PICTURE => (PICTURE_DOTS, LARGEST_PICTURE),
+        BANNER => (BANNER_DOTS, LARGEST_PICTURE),
+        // A whole list of friends shows these at once.
+        _ => (PICTURE_DOTS, LARGEST_WORN),
     };
-    let made = match pictures.make(body, most).await? {
+    let made = match pictures.make(body, most, largest).await? {
         Ok(made) => made,
         Err(NotMade::TooLarge) => return Ok(Err(StatusCode::PAYLOAD_TOO_LARGE)),
         Err(NotMade::Wrong(why)) => return Ok(Ok(Json(Edited::Wrong { why }))),
@@ -268,7 +279,8 @@ impl Store {
         self.with(move |db| {
             let mut sees = db.prepare_cached(&format!(
                 "SELECT 1 FROM profile WHERE person = ?1 AND text = ?3
-                 AND what IN ('picture', 'banner') AND (?1 = ?2 OR (
+                 AND what IN ('picture', 'banner', 'nameplate', 'decoration', 'frame')
+                 AND (?1 = ?2 OR (
                      EXISTS (SELECT 1 FROM friends WHERE person = ?1 AND friend = ?2)
                      AND {SHOWN}))"
             ))?;
@@ -289,8 +301,10 @@ impl Store {
     async fn gone(&self, file: String) -> Result<()> {
         self.with(move |db| {
             let turn = db.transaction()?;
-            // First what puts a file in `leaving`.
-            for from in ["message_pictures", "leaving", "files"] {
+            // One in a message stays there, to say what it was.
+            let waited = "DELETE FROM message_files WHERE file = ?1 AND at IS NULL";
+            turn.execute(waited, [&file])?;
+            for from in ["leaving", "files"] {
                 turn.execute(&format!("DELETE FROM {from} WHERE file = ?1"), [&file])?;
             }
             Ok(turn.commit()?)

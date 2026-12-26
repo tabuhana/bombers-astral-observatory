@@ -343,6 +343,40 @@ async fn only_friends_it_is_shown_to_can_get_it() {
 }
 
 #[tokio::test]
+async fn a_nameplate_is_from_the_set_or_their_own() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let kafei = Someone::new(&fake, "Kafei").await;
+    anju.befriends(&kafei).await;
+    let (own, _) = anju.gets_back("nameplate", DOT.to_vec()).await;
+    assert_eq!(kafei.sees(&anju, &own).await.status(), StatusCode::OK);
+
+    let pick = |text: &str| Edit::Fill {
+        what: "nameplate".to_string(),
+        text: text.to_string(),
+    };
+    assert!(matches!(anju.edits(pick(&own)).await, Edited::Wrong { .. }));
+    assert_eq!(anju.edits(pick("clover")).await, Edited::Done);
+    assert_eq!(anju.has("nameplate").await.as_deref(), Some("clover"));
+    until(|| fake.bucket.names().is_empty()).await;
+    anju.hangs("nameplate", DOT.to_vec()).await;
+    assert_eq!(fake.bucket.names().len(), 1);
+
+    let refused = anju.puts("name-font", DOT.to_vec()).await;
+    assert!(!refused.status().is_success());
+    let large = file(
+        RgbaImage::from_fn(1000, 1000, |x, y| {
+            let mix = (x * 7919 + y * 104_729).wrapping_mul(2_654_435_761);
+            Rgba(mix.to_be_bytes())
+        }),
+        ImageFormat::Png,
+    );
+    assert!(large.len() > 2 * 1024 * 1024);
+    let (_, kept) = anju.gets_back("frame", large).await;
+    assert!(kept.len() <= 2 * 1024 * 1024, "{}", kept.len());
+}
+
+#[tokio::test]
 async fn a_picture_that_leaves_a_profile_leaves_the_bucket() {
     let fake = Fake::start().await;
     let anju = Someone::new(&fake, "Anju").await;

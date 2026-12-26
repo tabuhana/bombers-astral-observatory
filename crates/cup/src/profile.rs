@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use shared::{
     BANNER, BIRTHDAY, Edit, Edited, Filled, LOCATION, Mine, Other, PICTURE, Said, Shown, THINGS,
-    TIMEZONE, Theirs, Thing,
+    TIMEZONE, Theirs, Thing, picture_type,
 };
 
 use crate::Cup;
@@ -44,7 +44,8 @@ impl Cup {
         if thing.word == LOCATION {
             return self.live(typed).await;
         }
-        if thing.is_picture() {
+        // A name from the set wins over a file that is called the same.
+        if thing.takes_picture() && thing.good(typed).is_err() {
             return self.hang(thing, typed).await;
         }
         let text = thing.good(typed).map_err(anyhow::Error::msg)?;
@@ -130,6 +131,8 @@ fn more(mine: &Mine) -> Vec<&'static str> {
     let has = |word| mine.things.iter().any(|filled| filled.said.what == word);
     THINGS
         .iter()
+        // Those are for picking while seeing it.
+        .filter(|thing| !thing.is_look())
         .map(|thing| thing.word)
         .filter(|word| !has(*word))
         // A location brings its time zone.
@@ -183,6 +186,11 @@ fn inside(text: &str) -> String {
 fn shown_as(said: &Said) -> String {
     match said.what.as_str() {
         PICTURE | BANNER => "added".to_string(),
+        _ if Thing::called(&said.what).is_some_and(Thing::takes_picture)
+            && picture_type(&said.text).is_some() =>
+        {
+            "their own picture".to_string()
+        }
         BIRTHDAY => birthday(&said.text).unwrap_or_else(|| said.text.clone()),
         TIMEZONE => match Timestamp::now().in_tz(&said.text) {
             Ok(there) => format!("{} ({} there now)", said.text, there.strftime("%-I:%M %p")),

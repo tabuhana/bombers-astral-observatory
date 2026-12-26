@@ -16,15 +16,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 use shared::friend_code;
 
 use crate::chats::{COLUMNS, Kept};
-use crate::message_pictures::{file_of, open};
+use crate::message_files::{Along, open};
 use crate::seal::Seal;
 use crate::store::{Store, now, whole};
 
-/// Whose messages, and why.
+/// Whose messages, and why, if that's said.
 #[derive(Debug, Default, PartialEq)]
 pub struct Wanted {
     code: String,
-    why: String,
+    why: Option<String>,
     /// Only with this person.
     with: Option<String>,
     from: Option<Date>,
@@ -33,8 +33,9 @@ pub struct Wanted {
 }
 
 const HOW: &str = "Type it like this:
-  astral-messages <friend code> --why \"the reason\"
-To take less: --with <friend code>  --from 2027-01-31  --to 2027-02-28";
+  astral-messages <friend code>
+To take less: --with <friend code>  --from 2027-01-31  --to 2027-02-28
+To write down a reason: --why \"the reason\"";
 
 impl Wanted {
     pub fn read(typed: impl IntoIterator<Item = String>) -> Result<Self> {
@@ -43,7 +44,7 @@ impl Wanted {
         while let Some(word) = typed.next() {
             let mut next = || typed.next().context(HOW);
             match word.as_str() {
-                "--why" => wanted.why = next()?.trim().to_string(),
+                "--why" => wanted.why = Some(next()?.trim().to_string()),
                 "--with" => wanted.with = Some(code(&next()?)?),
                 "--from" => wanted.from = Some(day(&next()?)?),
                 "--to" => wanted.to = Some(day(&next()?)?),
@@ -53,7 +54,7 @@ impl Wanted {
                 _ => bail!(HOW),
             }
         }
-        if wanted.code.is_empty() || wanted.why.is_empty() {
+        if wanted.code.is_empty() {
             bail!(HOW);
         }
         Ok(wanted)
@@ -132,13 +133,13 @@ fn count(db: &Connection, whose: &Whose, wanted: &Wanted) -> Result<u64> {
     Ok(db.query_row(&count, of, |row| whole(row, 0))?)
 }
 
-/// What someone's messages say, and the files of the pictures in them.
+/// What someone's messages say, and the pictures and files in them.
 struct Taken {
     text: String,
-    pictures: Vec<String>,
+    files: Vec<String>,
 }
 
-/// Puts them in a new folder, and says which pictures couldn't be had.
+/// Puts them in a new folder, and says which pictures and files couldn't be had.
 pub async fn hand_over(
     store: &Store,
     bucket: Option<&Bucket>,
@@ -151,10 +152,10 @@ pub async fn hand_over(
     let taken = store.take(seal, wanted).await?;
     put(folder.join("messages.txt"), taken.text)?;
     let mut missing = Vec::new();
-    for file in taken.pictures {
+    for file in taken.files {
         let name = file.rsplit('/').next().unwrap_or(&file);
         match fetch(bucket, seal, &file).await {
-            Ok(picture) => put(folder.join(name), picture)?,
+            Ok(there) => put(folder.join(name), there)?,
             Err(why) => missing.push(format!("{name}: {why:#}")),
         }
     }
@@ -227,9 +228,11 @@ fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result
         chats.entry(kept.chat).or_default().push(kept);
     }
 
-    let mut pictures = Vec::new();
+    let mut files = Vec::new();
     let mut out = format!("Messages of {} ({})\n", whose.name, whose.id);
-    writeln!(out, "Why: {}", wanted.why)?;
+    if let Some(why) = &wanted.why {
+        writeln!(out, "Why: {why}")?;
+    }
     writeln!(out, "Times are UTC.")?;
     for (chat, messages) in chats {
         let mut people = db.prepare_cached(
@@ -246,19 +249,25 @@ fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result
                 false => &other.1,
             };
             let edited = if kept.edited { " (edited)" } else { "" };
-            let words = kept.words(seal)?.unwrap_or_default();
+            let Some(said) = kept.said(seal)? else {
+                continue;
+            };
             // Further lines stand in, so nobody can write one that looks like another's.
-            let words = words.replace('\n', "\n    ");
+            let words = said.words.replace('\n', "\n    ");
             writeln!(out, "{}  {by}{edited}: {words}", when(kept.at)?)?;
-            if let Some(file) = file_of(db, kept.chat, kept.at)? {
-                let name = file.rsplit('/').next().unwrap_or(&file);
-                writeln!(out, "    with the picture {name}")?;
-                pictures.push(file);
+            let Some(there) = Along::find(db, kept.chat, kept.at)? else {
+                continue;
+            };
+            let version = &there.version;
+            match said.file {
+                Some(name) => writeln!(out, "    with the file {name}, here as {version}")?,
+                None => writeln!(out, "    with the picture {version}")?,
             }
+            files.push(there.file);
         }
     }
     let text = out;
-    Ok(Taken { text, pictures })
+    Ok(Taken { text, files })
 }
 
 #[cfg(test)]
@@ -272,19 +281,18 @@ mod tests {
     }
 
     #[test]
-    fn it_needs_somebody_and_a_reason() {
+    fn it_needs_somebody() {
         let wanted = read(&["1234567890123456", "--why", "a judge"]).unwrap();
         assert_eq!(
-            (wanted.code.as_str(), wanted.why.as_str()),
-            (CODE, "a judge")
+            (wanted.code.as_str(), wanted.why.as_deref()),
+            (CODE, Some("a judge"))
         );
         assert_eq!(wanted.until().unwrap(), i64::MAX);
+        assert_eq!(read(&[CODE]).unwrap().why, None);
 
         for bad in [
             &[][..],
-            &[CODE],
             &[CODE, "--why"],
-            &[CODE, "--why", " "],
             &["--why", "a judge"],
             &["Anju", "--why", "a judge"],
             &[CODE, CODE, "--why", "a judge"],

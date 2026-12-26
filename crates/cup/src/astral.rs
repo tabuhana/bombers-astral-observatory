@@ -5,15 +5,18 @@ use anyhow::{Context, Result};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use shared::{
-    ADMIN, FRIENDS, MESSAGE_PICTURES, PICTURES, PLACES, PROFILE, SPACE, STATUS, Uploaded,
+    ADMIN, FRIENDS, LARGEST_PICTURE, MESSAGE_FILES, MESSAGE_PICTURES, PICTURES, PLACES, PROFILE,
+    SPACE, STATUS, Uploaded,
 };
 use tokio::fs;
 use url::Url;
 
 use crate::local::{Answer, Ask};
+use crate::save::save;
 
 const WAIT: Duration = Duration::from_secs(10);
 const WAIT_FOR_PICTURE: Duration = Duration::from_secs(2 * 60);
+const WAIT_FOR_FILE: Duration = Duration::from_secs(10 * 60);
 
 /// Asks Astral for what the commands want. Only the part that stays on has one.
 #[derive(Clone)]
@@ -24,7 +27,8 @@ pub struct Astral {
     profile: Url,
     places: Url,
     pictures: Url,
-    in_messages: Url,
+    message_pictures: Url,
+    message_files: Url,
     space: Url,
     admin: Url,
     key: String,
@@ -39,7 +43,8 @@ impl Astral {
             profile: address.join(PROFILE)?,
             places: address.join(PLACES)?,
             pictures: address.join(PICTURES)?,
-            in_messages: address.join(MESSAGE_PICTURES)?,
+            message_pictures: address.join(MESSAGE_PICTURES)?,
+            message_files: address.join(MESSAGE_FILES)?,
             space: address.join(SPACE)?,
             admin: address.join(ADMIN)?,
             key: key.to_string(),
@@ -109,27 +114,46 @@ impl Astral {
                 version,
                 to,
             } => Answer::Seen(
-                self.fetch(&self.in_messages, &[&friend, &version], &to)
+                self.fetch(&self.message_files, &[&friend, &version], &to)
                     .await?,
             ),
+            Ask::SaveFromChat {
+                friend,
+                version,
+                name,
+                folder,
+            } => {
+                let from = under(self.message_files.clone(), &[&friend, &version]);
+                let bytes = self.bytes(from, WAIT_FOR_FILE).await?;
+                Answer::Saved(match bytes {
+                    Some(bytes) => Some(save(&folder, &name, &bytes)?),
+                    None => None,
+                })
+            }
         })
     }
 
-    /// Gives Astral a picture for a message. An error is only that it can't be reached.
-    pub async fn upload(&self, file: &Path) -> Result<Uploaded> {
+    /// Gives Astral a picture or a file for a message. An error is only that it can't be
+    /// reached.
+    pub async fn upload(&self, file: &Path, name: &str) -> Result<Uploaded> {
         let wrong = |why: &str| {
             let why = why.to_string();
             Ok(Uploaded::Wrong { why })
         };
         let Ok(bytes) = fs::read(file).await else {
-            return wrong("The picture can't be read.");
+            return wrong("The file can't be read.");
         };
-        let picture = self.http.put(self.in_messages.clone()).body(bytes);
-        match self.reach(picture.timeout(WAIT_FOR_PICTURE)).await {
+        let picture = looks_like_a_picture(name) && bytes.len() as u64 <= LARGEST_PICTURE;
+        let (to, wait) = match picture {
+            true => (&self.message_pictures, WAIT_FOR_PICTURE),
+            false => (&self.message_files, WAIT_FOR_FILE),
+        };
+        let put = self.http.put(to.clone()).body(bytes).timeout(wait);
+        match self.reach(put).await {
             Ok(answer) if answer.status().is_success() => Ok(answer.json().await?),
-            Ok(_) => wrong("Astral can't take pictures right now. Try again later."),
+            Ok(_) => wrong("Astral can't take files right now. Try again later."),
             Err(error) if error.downcast_ref().is_some_and(reqwest::Error::is_timeout) => {
-                wrong("The picture took too long to send. Try again later.")
+                wrong("The file took too long to send. Try again later.")
             }
             Err(error) => Err(error),
         }
@@ -137,14 +161,21 @@ impl Astral {
 
     /// False when it isn't there, or not now.
     async fn fetch(&self, from: &Url, picture: &[&str], to: &Path) -> Result<bool> {
-        let picture = self.http.get(under(from.clone(), picture));
-        let answer = self.reach(picture.timeout(WAIT_FOR_PICTURE)).await?;
-        if !answer.status().is_success() {
+        let from = under(from.clone(), picture);
+        let Some(bytes) = self.bytes(from, WAIT_FOR_PICTURE).await? else {
             return Ok(false);
-        }
-        let bytes = answer.bytes().await.context("Astral can't be reached")?;
+        };
         fs::write(to, bytes).await?;
         Ok(true)
+    }
+
+    async fn bytes(&self, from: Url, wait: Duration) -> Result<Option<Vec<u8>>> {
+        let answer = self.reach(self.http.get(from).timeout(wait)).await?;
+        if !answer.status().is_success() {
+            return Ok(None);
+        }
+        let bytes = answer.bytes().await.context("Astral can't be reached")?;
+        Ok(Some(bytes.into()))
     }
 
     /// None when Astral answers with `not`.
@@ -179,6 +210,14 @@ impl Astral {
         let answer = self.ask(asked).await?;
         answer.json().await.context("Astral said something odd")
     }
+}
+
+/// Only by its name. Astral looks at what's in it.
+fn looks_like_a_picture(name: &str) -> bool {
+    let end = Path::new(name).extension().and_then(|end| end.to_str());
+    end.is_some_and(|end| {
+        ["png", "jpg", "jpeg", "gif", "webp"].contains(&end.to_lowercase().as_str())
+    })
 }
 
 fn under(mut address: Url, parts: &[&str]) -> Url {

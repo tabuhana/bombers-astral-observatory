@@ -109,6 +109,7 @@ pub async fn stay(home: &Home) -> Result<()> {
         connected: true,
     });
     let programs = Arc::new(Programs::new(&home.folder));
+    line.is_there(&programs);
     let off = tokio::select! {
         off = local::answer(door, &now, &astral, &programs) => Some(off?),
         () = keep(home, key, line, &now, &programs) => None,
@@ -153,6 +154,7 @@ async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, progr
             }
         };
         connected_is(true, now);
+        line.is_there(programs);
     }
 }
 

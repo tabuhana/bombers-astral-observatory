@@ -71,8 +71,8 @@ async fn messages(wanted: Wanted) -> Result<()> {
     }
     let folder = std::env::current_dir()?.join("messages");
     let missing = hand_over(&store, bucket.as_ref(), &key, &wanted, &folder).await?;
-    for picture in missing {
-        println!("A picture is missing. {picture}");
+    for one in missing {
+        println!("One is missing. {one}");
     }
     println!(
         "They are in {}. Delete it when it's no longer needed.",

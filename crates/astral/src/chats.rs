@@ -10,11 +10,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
     Chat, Do, LONGEST_MESSAGE, MOST_EMOJI, MOST_PINS, MOST_REACTIONS, Match, Message, Near, Page,
-    Reaction, Reply, Status, good_emoji,
+    Reaction, Status, With, good_emoji, picture_type, safe_name,
 };
 
 use crate::friends::are_friends;
-use crate::message_pictures::{picture_of, put_in, waits};
+use crate::message_files::{Along, put_in, waits};
 use crate::seal::Seal;
 use crate::space::{no_room, space};
 use crate::store::{Store, whole};
@@ -32,8 +32,11 @@ pub const COLUMNS: &str = "messages.chat, at, writer, mark, changed, sealed, rea
 
 /// What a message says. The only form it has on disk is encrypted.
 #[derive(Serialize, Deserialize)]
-struct Said {
-    words: String,
+pub struct Said {
+    pub words: String,
+    /// What the file in it is called.
+    #[serde(default)]
+    pub file: Option<String>,
 }
 
 /// Who reacted with what, in the order it came.
@@ -80,13 +83,13 @@ impl Kept {
         })
     }
 
-    pub fn words(&self, seal: &Seal) -> Result<Option<String>> {
+    /// None when it's deleted.
+    pub fn said(&self, seal: &Seal) -> Result<Option<Said>> {
         let Some(sealed) = &self.sealed else {
             return Ok(None);
         };
         let place = place("words", self.chat, self.at, &self.writer);
-        let said: Said = read(&seal.open(&place, sealed)?)?;
-        Ok(Some(said.words))
+        Ok(Some(read(&seal.open(&place, sealed)?)?))
     }
 
     fn reactions(&self, seal: &Seal) -> Result<Reactions> {
@@ -100,18 +103,23 @@ impl Kept {
     fn message(self, db: &Connection, seal: &Seal) -> Result<Message> {
         let answers = self.reply.map(|at| find(db, self.chat, at)).transpose()?;
         let reply = match answers.flatten() {
-            Some(to) => {
-                let picture = picture_of(db, to.chat, to.at)?;
-                let words = to.words(seal)?;
-                Some(Reply::to(to.at, &to.writer, words.as_deref(), picture))
+            Some(mut to) => {
+                to.reply = None;
+                Some(to.message(db, seal)?.as_reply())
             }
             None => None,
         };
         let reactions = self.reactions(seal)?;
+        let there = Along::find(db, self.chat, self.at)?;
+        let (words, name) = match self.said(seal)? {
+            Some(said) => (Some(said.words), said.file),
+            None => (None, None),
+        };
         Ok(Message {
             at: self.at,
-            words: self.words(seal)?,
-            picture: picture_of(db, self.chat, self.at)?,
+            words,
+            picture: there.as_ref().and_then(Along::picture),
+            file: there.and_then(|there| there.attached(name)),
             by: self.writer,
             mark: self.mark,
             changed: self.changed,
@@ -157,11 +165,12 @@ fn find(db: &Connection, chat: i64, at: u64) -> Result<Option<Kept>> {
         .optional()?)
 }
 
-/// The words as they're kept, or what's wrong with them. A picture needs none.
-fn good_words(typed: &str, picture: bool) -> Result<String, String> {
+/// The words as they're kept, or what's wrong with them. A picture or a file needs
+/// none.
+fn good_words(typed: &str, alone: bool) -> Result<String, String> {
     let words = typed.replace('\0', "");
     let words = words.trim();
-    if words.is_empty() && !picture {
+    if words.is_empty() && !alone {
         return Err("There's nothing in it.".to_string());
     }
     let long = words.chars().count();
@@ -186,12 +195,12 @@ impl Turn<'_> {
         friend: &str,
         (mark, words): (&str, &str),
         reply: Option<u64>,
-        picture: Option<&str>,
+        with: Option<&With>,
     ) -> Result<Went> {
         if mark.is_empty() || mark.len() > LONGEST_MARK {
             return no(NOT_THERE);
         }
-        let words = match good_words(words, picture.is_some()) {
+        let words = match good_words(words, with.is_some()) {
             Ok(words) => words,
             Err(why) => return Ok(Err(why)),
         };
@@ -212,16 +221,18 @@ impl Turn<'_> {
         {
             return no("What you're answering isn't there any more.");
         }
-        if let Some(version) = picture
-            && !waits(&self.db, self.me, version)?
+        if let Some(with) = with
+            && !waits(&self.db, self.me, &with.version)?
         {
-            return no("The picture isn't there any more. Try again.");
+            return no("What goes with it isn't there any more. Try again.");
         }
+        let file = with.filter(|with| picture_type(&with.version).is_none());
+        let file = file.map(|with| safe_name(&with.name));
         let newest = "SELECT coalesce(max(at), 0) FROM messages WHERE chat = ?1";
         let newest = self.db.query_row(newest, [chat], |row| whole(row, 0))?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
         let at = now.max(newest + 1);
-        let sealed = self.sealed(chat, at, self.me, words)?;
+        let sealed = self.sealed(chat, at, self.me, Said { words, file })?;
         if let Some(why) = no_room(&space(&self.db, self.me)?, 0, sealed.len() as u64) {
             return Ok(Err(why));
         }
@@ -239,8 +250,8 @@ impl Turn<'_> {
                 reply.map(|at| at as i64)
             ],
         )?;
-        if let Some(version) = picture {
-            put_in(&self.db, chat, at, version)?;
+        if let Some(with) = with {
+            put_in(&self.db, chat, at, &with.version)?;
         }
         self.read(chat, at)?;
         self.again(chat, at)
@@ -252,15 +263,19 @@ impl Turn<'_> {
             Ok(_) => return no("Only whoever wrote it can change it."),
             Err(why) => return Ok(Err(why)),
         };
-        let picture = picture_of(&self.db, kept.chat, at)?;
-        let words = match good_words(words, picture.is_some()) {
+        let there = Along::find(&self.db, kept.chat, at)?;
+        let words = match good_words(words, there.is_some()) {
             Ok(words) => words,
             Err(why) => return Ok(Err(why)),
         };
-        if kept.words(self.seal)?.as_ref() == Some(&words) {
+        let Some(said) = kept.said(self.seal)? else {
+            return no(DELETED);
+        };
+        if said.words == words {
             return same();
         }
-        let sealed = self.sealed(kept.chat, at, self.me, words)?;
+        let said = Said { words, ..said };
+        let sealed = self.sealed(kept.chat, at, self.me, said)?;
         let now = kept.sealed.as_ref().map_or(0, Vec::len) as u64;
         if let Some(why) = no_room(&space(&self.db, self.me)?, now, sealed.len() as u64) {
             return Ok(Err(why));
@@ -290,8 +305,8 @@ impl Turn<'_> {
              WHERE chat = ?1 AND at = ?2",
             params![kept.chat, at as i64],
         )?;
-        let picture = "DELETE FROM message_pictures WHERE chat = ?1 AND at = ?2";
-        self.db.execute(picture, params![kept.chat, at as i64])?;
+        let with = "DELETE FROM message_files WHERE chat = ?1 AND at = ?2";
+        self.db.execute(with, params![kept.chat, at as i64])?;
         self.touched(kept.chat, at)
     }
 
@@ -417,8 +432,8 @@ impl Turn<'_> {
         Ok(chat)
     }
 
-    fn sealed(&self, chat: i64, at: u64, writer: &str, words: String) -> Result<Vec<u8>> {
-        let said = serde_json::to_vec(&Said { words })?;
+    fn sealed(&self, chat: i64, at: u64, writer: &str, said: Said) -> Result<Vec<u8>> {
+        let said = serde_json::to_vec(&said)?;
         self.seal.seal(&place("words", chat, at, writer), &said)
     }
 
@@ -466,9 +481,9 @@ fn change(db: &mut Connection, seal: &Seal, me: &str, what: &Do) -> Result<Went>
             mark,
             words,
             reply,
-            picture,
+            with,
             file: _,
-        } => turn.write(friend, (mark, words), *reply, picture.as_deref()),
+        } => turn.write(friend, (mark, words), *reply, with.as_ref()),
         Do::Edit { friend, at, words } => turn.edit(friend, *at, words),
         Do::Delete { friend, at } => turn.delete(friend, *at),
         Do::React {
@@ -693,8 +708,8 @@ impl Store {
                 let next = kept.last().map(|(kept, _)| (kept.at as i64, kept.chat));
                 let mut found = Vec::new();
                 for (kept, friend) in kept {
-                    let words = kept.words(&seal)?.unwrap_or_default();
-                    if words.to_lowercase().contains(&wanted) {
+                    let said = kept.said(&seal)?;
+                    if said.is_some_and(|said| said.words.to_lowercase().contains(&wanted)) {
                         let message = kept.message(&db, &seal)?;
                         found.push(Match { friend, message });
                     }
