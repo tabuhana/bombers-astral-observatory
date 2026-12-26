@@ -100,7 +100,7 @@ impl Computer {
             check,
         };
         let tell = |line| told.lock().unwrap().push(line);
-        let worked = get(&self.home, Some(&self.key), &asked, &tell).await;
+        let worked = get(&self.home, &self.key, &asked, &tell).await;
         let told = told.into_inner().unwrap();
         assert_eq!(worked, !matches!(told.last(), Some(Told::Not(_))));
         told

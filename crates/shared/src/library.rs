@@ -13,8 +13,9 @@ pub const LIBRARY: &str = "/library";
 /// The list's name in its bucket, and where the files are.
 pub const LIST: &str = "list.json";
 pub const FILES: &str = "files";
-/// The public half of the key. None until the user has made it.
-pub const LIBRARY_KEY: Option<&str> = None;
+/// The public half of the key, and no secret. With another one here, nobody's Bombers
+/// takes anything from the library until it has a newer `cup`.
+pub const LIBRARY_KEY: &str = "MKv6KTHZEfYTjz33Xzx1HluoJcHhcuY3XKYinNGQzqE";
 /// How big the list can be.
 pub const LARGEST_LIST: usize = 4 * 1024 * 1024;
 

@@ -174,16 +174,16 @@ async fn fetch(asked: &Get) -> Result<bool> {
             std::process::exit(1);
         }
     };
-    Ok(get(&home, library_key().as_deref(), asked, &tell).await)
+    Ok(get(&home, &library_key(), asked, &tell).await)
 }
 
 /// Only a `cup` made for trying things takes another key than the one built in.
-fn library_key() -> Option<String> {
+fn library_key() -> String {
     let tried = match cfg!(debug_assertions) {
         true => std::env::var("CUP_LIBRARY_KEY").ok(),
         false => None,
     };
-    tried.or(LIBRARY_KEY.map(String::from))
+    tried.unwrap_or_else(|| LIBRARY_KEY.to_string())
 }
 
 async fn run(command: Command) -> Result<()> {

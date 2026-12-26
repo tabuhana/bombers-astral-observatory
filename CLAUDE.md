@@ -128,7 +128,9 @@ crates/library/           `library`, which puts things up from the user's PC, an
 - A version in the library never changes. `library back` takes back the newest, and
   the one before it is the newest again.
 - `library delete` is only for when the user asked for that one version, in their own words.
-  Putting up and taking back need no such word once the library is open.
+- **Nothing goes into the library until the user says it may be filled.** It's open and
+  empty since 2026-12-26, and this PC could. After that word, putting up and taking back
+  need no other.
 - What `cup get` says is agreed with Bombers: `../docs/features/what-lives-where.md`.
 - The data's format changes by adding a file to `schema/`, never by editing one.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.

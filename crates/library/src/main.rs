@@ -71,12 +71,13 @@ enum Command {
     List,
     /// What went up, when, and who did it
     Log,
-    /// Make this PC's key, once, with a copy to keep somewhere safe
+    /// Make this PC's key, once, with a copy to keep somewhere safe. Alone, it shows the
+    /// half that goes into cup
     Key {
         /// Where the copy goes, like a file on a USB stick
-        copy: PathBuf,
+        copy: Option<PathBuf>,
         /// Take the key from its copy, on a new PC
-        #[arg(long)]
+        #[arg(long, requires = "copy")]
         take: bool,
     },
     /// Let this PC write to the library's bucket. Asks for its key
@@ -136,8 +137,15 @@ async fn run(command: Command) -> Result<String> {
         }
         Command::List => list().await,
         Command::Log => log().await,
-        Command::Key { copy, take: false } => kept::make_key(&copy),
-        Command::Key { copy, take: true } => kept::take_key(&copy),
+        Command::Key { copy: None, .. } => kept::public_half(),
+        Command::Key {
+            copy: Some(copy),
+            take: false,
+        } => kept::make_key(&copy),
+        Command::Key {
+            copy: Some(copy),
+            take: true,
+        } => kept::take_key(&copy),
         Command::Bucket => kept::take_bucket().await,
     }
 }

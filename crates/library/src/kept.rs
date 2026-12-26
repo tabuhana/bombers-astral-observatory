@@ -34,7 +34,7 @@ impl Way {
 }
 
 pub fn library() -> Result<Library> {
-    let seal = load(SEAL)?.context("This PC has no key for the library. Type: library key")?;
+    let seal = seal()?;
     let way = load(BUCKET)?;
     let way = way.context("This PC can't reach the library's bucket. Type: library bucket")?;
     let way: Way = serde_json::from_str(&way)
@@ -42,8 +42,19 @@ pub fn library() -> Result<Library> {
         .context("the bucket's key can't be read")?;
     Ok(Library {
         bucket: way.open()?,
-        seal: Seal::new(&seal)?,
+        seal,
     })
+}
+
+fn seal() -> Result<Seal> {
+    let secret = load(SEAL)?.context(
+        "This PC has no key for the library. Type library key, and where its copy goes.",
+    )?;
+    Seal::new(&secret)
+}
+
+pub fn public_half() -> Result<String> {
+    said(&seal()?)
 }
 
 /// Makes the key, and writes the one copy there is of it.
@@ -71,7 +82,7 @@ pub fn take_key(copy: &Path) -> Result<String> {
 
 fn said(seal: &Seal) -> Result<String> {
     Ok(format!(
-        "This PC has the library's key now. The half that goes into cup, and is no secret:\n{}",
+        "This PC has the library's key. The half that goes into cup, and is no secret:\n{}",
         seal.public()
     ))
 }

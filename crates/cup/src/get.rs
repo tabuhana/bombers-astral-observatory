@@ -91,7 +91,7 @@ type Tell<'a> = &'a (dyn Fn(Told) + Sync);
 
 /// Says each line as it happens. False when it didn't work, and then the last line was
 /// `Told::Not`.
-pub async fn get(home: &Home, key: Option<&str>, asked: &Get, tell: Tell<'_>) -> bool {
+pub async fn get(home: &Home, key: &str, asked: &Get, tell: Tell<'_>) -> bool {
     match fetch(home, key, asked, tell).await {
         Ok(()) => true,
         Err(not) => {
@@ -101,7 +101,7 @@ pub async fn get(home: &Home, key: Option<&str>, asked: &Get, tell: Tell<'_>) ->
     }
 }
 
-async fn fetch(home: &Home, key: Option<&str>, asked: &Get, tell: Tell<'_>) -> Result<(), Not> {
+async fn fetch(home: &Home, key: &str, asked: &Get, tell: Tell<'_>) -> Result<(), Not> {
     let thing = &asked.thing;
     let not_there = || {
         no(
@@ -112,7 +112,6 @@ async fn fetch(home: &Home, key: Option<&str>, asked: &Get, tell: Tell<'_>) -> R
     if !good_thing(thing) {
         return Err(not_there());
     }
-    let key = key.ok_or_else(|| no(Reason::NotThere, "The library isn't open yet."))?;
     let into = std::path::absolute(&asked.into)?;
     let http = Client::builder()
         .connect_timeout(CONNECT)
