@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Path, State};
@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::response::{IntoResponse, Response};
 use bucket::Bucket;
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use shared::{Edited, LARGEST_PICTURE, PICTURE, Thing, picture_type};
 use tokio::sync::{Notify, Semaphore};
 use tokio::task::spawn_blocking;
@@ -20,7 +20,8 @@ use crate::app::Astral;
 use crate::problem::Problem;
 use crate::profile::{SHOWN, fill};
 use crate::remake::remake;
-use crate::store::{Session, Store, now};
+use crate::space::{no_room, space};
+use crate::store::{Session, Store, now, whole};
 
 const PICTURE_DOTS: u32 = 1024;
 const BANNER_DOTS: u32 = 2048;
@@ -93,9 +94,14 @@ pub async fn put(
     let me = session.person.id;
     let version = format!("{}.{}", Ulid::generate(), made.ends);
     let file = format!("{me}/{version}");
-    astral.store.arriving(file.clone()).await?;
+    let size = made.bytes.len() as u64;
+    let booked = astral.store.book(me.clone(), thing, file.clone(), size);
+    if let Some(why) = booked.await? {
+        return Ok(Ok(Json(Edited::Wrong { why })));
+    }
     if let Err(why) = bucket.put(&file, made.bytes).await {
         eprintln!("problem: {why:#}");
+        astral.store.measured(file, 0).await?;
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     }
     astral.store.hang(me, thing, version, file).await?;
@@ -143,11 +149,26 @@ pub async fn keep_tidy(astral: Arc<Astral>) {
         return;
     };
     loop {
-        if let Err(why) = tidy(&astral.store, bucket).await {
-            eprintln!("problem: {why:#}");
+        let store = &astral.store;
+        for went in [measure(store, bucket).await, tidy(store, bucket).await] {
+            if let Err(why) = went {
+                eprintln!("problem: {why:#}");
+            }
         }
         let _ = timeout(TIDY_AGAIN, astral.pictures.left.notified()).await;
     }
+}
+
+/// How big the pictures are that came before that was written down.
+async fn measure(store: &Store, bucket: &Bucket) -> Result<()> {
+    for file in store.unmeasured().await? {
+        let size = match bucket.get(&file).await? {
+            Some(there) => there.content_length().context("a picture has no size")?,
+            None => 0,
+        };
+        store.measured(file, size).await?;
+    }
+    Ok(())
 }
 
 async fn tidy(store: &Store, bucket: &Bucket) -> Result<()> {
@@ -159,12 +180,56 @@ async fn tidy(store: &Store, bucket: &Bucket) -> Result<()> {
 }
 
 impl Store {
-    /// Written down before it's in the bucket, so one that never gets on a profile
-    /// is deleted too.
-    async fn arriving(&self, file: String) -> Result<()> {
+    /// Written down before it's in the bucket, so two at once can't both get the last of
+    /// the room, and one that never gets on a profile is deleted too. Says why when there
+    /// is no room.
+    async fn book(
+        &self,
+        me: String,
+        thing: &'static Thing,
+        file: String,
+        size: u64,
+    ) -> Result<Option<String>> {
         self.with(move |db| {
-            let arriving = "INSERT INTO leaving (file, after) VALUES (?1, ?2)";
-            db.execute(arriving, params![file, now()? + NEVER_CAME])?;
+            let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let now_there = turn.query_row(
+                "SELECT coalesce(size, 0) FROM files
+                 JOIN profile ON files.file = profile.person || '/' || profile.text
+                 WHERE profile.person = ?1 AND profile.what = ?2",
+                [&me, thing.word],
+                |row| whole(row, 0),
+            );
+            let now_there = now_there.optional()?.unwrap_or(0);
+            if let Some(why) = no_room(&space(&turn, &me)?, now_there, size) {
+                return Ok(Some(why));
+            }
+            turn.execute(
+                "INSERT INTO leaving (file, after) VALUES (?1, ?2)",
+                params![file, now()? + NEVER_CAME],
+            )?;
+            turn.execute(
+                "INSERT INTO files (file, person, what, size) VALUES (?1, ?2, ?3, ?4)",
+                params![file, me, thing.word, i64::try_from(size)?],
+            )?;
+            turn.commit()?;
+            Ok(None)
+        })
+        .await
+    }
+
+    async fn unmeasured(&self) -> Result<Vec<String>> {
+        self.with(|db| {
+            let mut rows = db.prepare_cached("SELECT file FROM files WHERE size IS NULL")?;
+            let files = rows.query_map([], |row| row.get(0))?;
+            Ok(files.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    async fn measured(&self, file: String, size: u64) -> Result<()> {
+        self.with(move |db| {
+            let measured = "UPDATE files SET size = ?2 WHERE file = ?1";
+            db.execute(measured, params![file, i64::try_from(size)?])?;
             Ok(())
         })
         .await
@@ -210,8 +275,11 @@ impl Store {
 
     async fn gone(&self, file: String) -> Result<()> {
         self.with(move |db| {
-            db.execute("DELETE FROM leaving WHERE file = ?1", [&file])?;
-            Ok(())
+            let turn = db.transaction()?;
+            for from in ["leaving", "files"] {
+                turn.execute(&format!("DELETE FROM {from} WHERE file = ?1"), [&file])?;
+            }
+            Ok(turn.commit()?)
         })
         .await
     }

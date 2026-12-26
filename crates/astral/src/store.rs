@@ -3,19 +3,20 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use shared::{Device, fingerprint, new_secret};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use shared::{Device, Role, fingerprint, new_secret};
 use ulid::Ulid;
 
 /// How the file got to be what it is. A new step goes at the end, and an old one never
 /// changes: files that took it are out there.
-const STEPS: [&str; 6] = [
+const STEPS: [&str; 7] = [
     include_str!("schema/1.sql"),
     include_str!("schema/2.sql"),
     include_str!("schema/3.sql"),
     include_str!("schema/4.sql"),
     include_str!("schema/5.sql"),
     include_str!("schema/6.sql"),
+    include_str!("schema/7.sql"),
 ];
 // Signing in lasts until it goes unused for this long.
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -31,6 +32,7 @@ pub struct Person {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Session {
     pub person: Person,
+    pub role: Role,
     key: String,
 }
 
@@ -120,11 +122,11 @@ impl Store {
             let now = now()?;
             let found = db
                 .query_row(
-                    "SELECT people.id, people.name FROM sessions
+                    "SELECT people.id, people.name, people.role FROM sessions
                      JOIN people ON people.id = sessions.person
                      WHERE sessions.key = ?1 AND sessions.used >= ?2",
                     params![kept, stale(now)],
-                    person,
+                    |row| Ok((person(row)?, role(row, 2)?)),
                 )
                 .optional()?;
             if found.is_some() {
@@ -133,7 +135,11 @@ impl Store {
                     params![kept, now],
                 )?;
             }
-            Ok(found.map(|person| Session { person, key: kept }))
+            Ok(found.map(|(person, role)| Session {
+                person,
+                role,
+                key: kept,
+            }))
         })
         .await
     }
@@ -174,7 +180,21 @@ fn prepare(db: &mut Connection) -> Result<()> {
     Ok(turn.commit()?)
 }
 
-fn person(row: &rusqlite::Row) -> rusqlite::Result<Person> {
+pub(crate) fn role(row: &Row, column: usize) -> rusqlite::Result<Role> {
+    let role: Option<String> = row.get(column)?;
+    Ok(match role.as_deref() {
+        Some("owner") => Role::Owner,
+        Some("admin") => Role::Admin,
+        _ => Role::None,
+    })
+}
+
+// SQLite has no unsigned numbers, and nothing below zero is ever written.
+pub(crate) fn whole(row: &Row, column: usize) -> rusqlite::Result<u64> {
+    Ok(row.get::<_, i64>(column)?.max(0) as u64)
+}
+
+fn person(row: &Row) -> rusqlite::Result<Person> {
     Ok(Person {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -332,8 +352,14 @@ mod tests {
         .unwrap();
         let everything = |db: &Connection| {
             let mut all = Vec::new();
-            for table in ["people", "friends", "requests", "blocks", "sessions"] {
-                let mut rows = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            for table in [
+                "id, discord, name, joined, code, status FROM people",
+                "* FROM friends",
+                "* FROM requests",
+                "* FROM blocks",
+                "* FROM sessions",
+            ] {
+                let mut rows = db.prepare(&format!("SELECT {table}")).unwrap();
                 let wide = rows.column_count();
                 let mut rows = rows.query([]).unwrap();
                 while let Some(row) = rows.next().unwrap() {
@@ -350,6 +376,32 @@ mod tests {
         let store = Store::open(folder.path()).unwrap();
         let after = store.with(move |db| Ok(everything(db))).await.unwrap();
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn a_picture_from_before_space_counted_is_known() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = Connection::open(folder.path().join("astral.db")).unwrap();
+        for step in &STEPS[..6] {
+            old.execute_batch(step).unwrap();
+        }
+        old.execute_batch(
+            "PRAGMA user_version = 6;
+             INSERT INTO people (id, discord, name, joined, code, status)
+                 VALUES ('a', '7', 'Anju', 1, '1111-1111-1111-1111', 'online');
+             INSERT INTO profile (person, what, text, everyone)
+                 VALUES ('a', 'about', 'Hello', 1), ('a', 'banner', '01ABC.png', 1);",
+        )
+        .unwrap();
+        drop(old);
+
+        let store = Store::open(folder.path()).unwrap();
+        let files = |db: &mut Connection| {
+            let files = "SELECT group_concat(file || what || (size IS NULL)) FROM files";
+            Ok(db.query_row(files, [], |row| row.get::<_, String>(0))?)
+        };
+        let files = store.with(files).await.unwrap();
+        assert_eq!(files, "a/01ABC.pngbanner1");
     }
 
     #[tokio::test]

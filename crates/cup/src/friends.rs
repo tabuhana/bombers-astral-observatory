@@ -73,7 +73,7 @@ impl Cup {
         self.pick([online, offline].concat(), name, nobody).await
     }
 
-    async fn pick(&self, from: Vec<Other>, name: &str, nobody: String) -> Result<Other> {
+    pub(crate) async fn pick(&self, from: Vec<Other>, name: &str, nobody: String) -> Result<Other> {
         let wanted = name.trim().to_lowercase();
         let mut named: Vec<Other> = from
             .into_iter()

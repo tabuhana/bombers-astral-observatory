@@ -444,6 +444,75 @@ async fn nothing_is_taken_back_that_something_needs() {
     library.back("fuse", LEAD).await.unwrap();
 }
 
+#[tokio::test]
+async fn what_is_deleted_is_gone_for_good() {
+    let (fake, library) = start().await;
+    for (version, what) in [("6.0.0", "old"), ("6.1.0", "oops")] {
+        put(&library, ("fuse", version), what, 1, &[])
+            .await
+            .unwrap();
+    }
+    let needs = [("fuse", "6.1.0")];
+    put(&library, ("game/chess", "1.0.0"), "chess", 1, &needs)
+        .await
+        .unwrap();
+    // The same file under another name goes with it.
+    put(&library, ("engine/fuse", "1.0.0"), "oops", 1, &[])
+        .await
+        .unwrap();
+    let oops = library.list().await.unwrap();
+    let oops = format!("{FILES}/{}", oops.find("fuse", "6.1.0").unwrap().file);
+    let there = || fake.library.names().contains(&oops);
+    let fuse = ("fuse", "6.1.0");
+
+    let needed = library.delete(fuse, Some(LEAD), |_| {}).await;
+    let why = needed.unwrap_err().to_string();
+    assert!(why.starts_with("game/chess 1.0.0 can't"), "{why}");
+    library.back("game/chess", LEAD).await.unwrap();
+
+    let said = Mutex::new(Vec::new());
+    let say = |line: &str| said.lock().unwrap().push(line.to_string());
+    let looked = library.delete(fuse, None, say).await.unwrap();
+    assert_eq!(looked, "Nothing was deleted.");
+    let said = said.into_inner().unwrap();
+    let expected = [
+        "  engine/fuse 1.0.0",
+        "  fuse 6.1.0",
+        "After that, nobody gets engine/fuse any more.",
+        "After that, fuse is 6.0.0 again.",
+        "Whoever has it on their PC already keeps it.",
+    ];
+    assert_eq!(said[1..], expected);
+    assert!(there());
+
+    let computer = Computer::new(&fake, &library);
+    let up = here(&computer.gets("fuse").await);
+    assert_eq!(up, [is("fuse", "6.1.0", "oops", true)]);
+
+    library.delete(fuse, Some(LEAD), |_| {}).await.unwrap();
+    assert!(!there());
+    let now = here(&computer.gets("fuse").await);
+    assert_eq!(now, [is("fuse", "6.0.0", "old", true)]);
+    assert_eq!(computer.is_told("engine/fuse").await, Reason::NotThere);
+    let log = library.log().await.unwrap();
+    assert!(
+        log[log.len() - 2..]
+            .iter()
+            .all(|one| one.did == Did::Deleted)
+    );
+
+    // Its number is never used again, and doing it twice is no harm.
+    assert!(put(&library, fuse, "oops", 1, &[]).await.is_err());
+    library.delete(fuse, Some(LEAD), |_| {}).await.unwrap();
+    assert_eq!(library.log().await.unwrap().len(), log.len());
+    assert!(
+        library
+            .delete(("fuse", "9.0.0"), None, |_| {})
+            .await
+            .is_err()
+    );
+}
+
 #[test]
 fn a_look_shows_all_and_sends_nothing() {
     let folder = folder("lines");

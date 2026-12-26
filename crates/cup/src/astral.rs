@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
-use shared::{FRIENDS, PICTURES, PLACES, PROFILE, STATUS};
+use shared::{ADMIN, FRIENDS, PICTURES, PLACES, PROFILE, SPACE, STATUS};
 use tokio::fs;
 use url::Url;
 
@@ -22,6 +22,8 @@ pub struct Astral {
     profile: Url,
     places: Url,
     pictures: Url,
+    space: Url,
+    admin: Url,
     key: String,
 }
 
@@ -34,6 +36,8 @@ impl Astral {
             profile: address.join(PROFILE)?,
             places: address.join(PLACES)?,
             pictures: address.join(PICTURES)?,
+            space: address.join(SPACE)?,
+            admin: address.join(ADMIN)?,
             key: key.to_string(),
         })
     }
@@ -63,6 +67,15 @@ impl Astral {
             }
             Ask::Edit(edit) => {
                 Answer::Edited(self.send(self.http.post(profile).json(&edit)).await?)
+            }
+            Ask::Space => Answer::Space(self.send(self.http.get(self.space.clone())).await?),
+            Ask::Everyone => {
+                let everyone = self.http.get(self.admin.clone());
+                Answer::Everyone(self.unless(StatusCode::FORBIDDEN, everyone).await?)
+            }
+            Ask::Decide(decide) => {
+                let decide = self.http.post(self.admin.clone()).json(&decide);
+                Answer::Decided(self.unless(StatusCode::FORBIDDEN, decide).await?)
             }
             Ask::Picture { what, file } => {
                 let bytes = fs::read(&file).await;

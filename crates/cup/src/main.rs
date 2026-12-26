@@ -73,6 +73,8 @@ enum Command {
     },
     /// Take friends out of a group, or the whole group away
     Ungroup { group: String, friends: Vec<String> },
+    /// How much you keep on Astral, and how much you can
+    Space,
     /// Your friend code, to give to someone
     Code,
     /// Ask someone to be your friend, with their code
@@ -90,6 +92,12 @@ enum Command {
     Block(Name),
     /// Let someone ask you again
     Unblock(Name),
+    /// For admins: everyone here, how much they keep, and who is an admin
+    #[command(hide = true)]
+    Admin {
+        #[command(subcommand)]
+        what: Option<Admin>,
+    },
     /// Fetches something from the library, for Bombers
     ///
     /// Works while cup is off. Says how it goes in lines of JSON.
@@ -108,6 +116,18 @@ enum Command {
     /// What `cup on` leaves running
     #[command(hide = true)]
     Stay,
+}
+
+#[derive(Subcommand)]
+enum Admin {
+    /// Make someone an admin. Only the owner can
+    Add(Name),
+    /// Take that back
+    Remove(Name),
+    /// How much everyone can keep, like 2GB or 500MB
+    ///
+    /// With a name it's only for them, and `usual` gives them what everyone gets again.
+    Space { much: String, name: Vec<String> },
 }
 
 #[derive(clap::Args)]
@@ -216,6 +236,13 @@ async fn run(command: Command) -> Result<()> {
             friends,
         } => cup.join(&group, &friends).await?,
         Command::Ungroup { group, friends } => cup.leave(&group, &friends).await?,
+        Command::Space => cup.space().await?,
+        Command::Admin { what: None } => cup.everyone().await?,
+        Command::Admin { what: Some(what) } => match what {
+            Admin::Add(who) => cup.make_admin(&who.name.join(" "), true).await?,
+            Admin::Remove(who) => cup.make_admin(&who.name.join(" "), false).await?,
+            Admin::Space { much, name } => cup.limit(&much, &name.join(" ")).await?,
+        },
         Command::Code => cup.friends().await?.code,
         Command::Add { code } => cup.add(&code.join(" ")).await?,
         Command::Accept(who) => cup.act(Act::Accept, &who.name.join(" ")).await?,

@@ -1,5 +1,6 @@
 //! Everything `cup` and Astral send each other, written once so they can't disagree.
 
+mod admin;
 mod device;
 mod friends;
 mod library;
@@ -10,11 +11,13 @@ mod pictures;
 mod places;
 mod profile;
 mod secret;
+mod space;
 mod status;
 mod things;
 
 use serde::{Deserialize, Serialize};
 
+pub use admin::{ADMIN, Decide, Decided, Everyone, Role, Someone};
 pub use device::{Device, Kind};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use library::{
@@ -32,6 +35,7 @@ pub use places::{Found, Look, PLACES, Place};
 pub use profile::{Edit, Edited, Filled, Group, Mine, PROFILE, Said, Shown, Theirs, good_group};
 use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
+pub use space::{SPACE, Space, Takes, size};
 pub use status::{STATUS, Status};
 pub use things::{ABOUT, BANNER, BIRTHDAY, LOCATION, PICTURE, THINGS, TIMEZONE, Thing};
 

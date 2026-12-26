@@ -13,8 +13,8 @@ each piece against: `../docs/features/astral-lessons.md`.
 ```
 scripts/check.sh          fmt, clippy (warnings fail), tests: the one check run
 vps/                      how Astral runs there: the service, the nightly copy and sending it away,
-                          `astral-update`, `astral-away`, `astral-restore`, and
-                          `astral-pictures` and `astral-library`, which take a bucket's key
+                          `astral-update`, `astral-away`, `astral-restore`, `astral-owner`,
+                          and `astral-pictures` and `astral-library`, which take a bucket's key
 .github/workflows/        checks every push; what is on main is what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
 crates/bucket/            where files are kept, signed the way S3 wants
@@ -31,6 +31,8 @@ crates/astral/src/        a library, and `astral` over it
   profile.rs              what people say about themselves, groups, and who sees what
   pictures.rs             putting up a picture, who gets it, and deleting it for good
   remake.rs               makes every picture again, without what else was in the file
+  space.rs                how much someone keeps here, and whether there's room for more
+  admin.rs                who is an admin, and what only they see and decide
   library.rs              the list, and links to the files, for anyone who asks
   places.rs, town_list.rs the towns of the world, fetched from GeoNames once a month
   lobby.rs                the rules of one lobby: seats, hosts, invites. No lines, no disk
@@ -47,6 +49,7 @@ crates/cup/src/           a library, and `cup` over it
   profile.rs, groups.rs   your profile, a friend's, and who sees what
   pictures.rs             putting one up, and opening a friend's
   places.rs, here.rs      picking a real place, or asking this computer, blurred
+  space.rs, admin.rs      how much you keep on Astral, and what admins can do
   name.rs                 asking someone new what they want to be called
   device.rs               what this computer is called, and what kind it is
   stay.rs                 the part that stays on. Only it connects
@@ -89,6 +92,13 @@ crates/library/           `library`, which puts things up from the user's PC, an
   rule each time someone gets one, so nobody is ever sent to the bucket itself.
 - A file is in `leaving` before it's in the bucket and whenever it's off a profile, so
   none stays behind. The triggers in `5.sql` see to the second.
+- Everyone but admins can keep only so much on Astral, all kinds together: one number for
+  everyone in `settings`, or someone's own. The view `takes` in `7.sql` is all that counts,
+  so a new kind of thing kept here goes in it (a new step makes the view again). Space is
+  booked before a file is taken. Over the limit new things are refused, saying why, and
+  nothing is deleted. A profile's words don't count: each is short, and there are few.
+- `astral-owner` on the VPS picks the owner, who picks the admins with `cup admin`. The
+  role is read again on every request, so taking it away works at once.
 - Without `PICTURES_PLACE`, `PICTURES_ID` and `PICTURES_SECRET` there are no pictures, and
   everything else works. The pictures bucket isn't the one the copies go to.
 - `places.db` isn't in the copies: it can always be fetched again.
@@ -117,6 +127,8 @@ crates/library/           `library`, which puts things up from the user's PC, an
   it works with. It gets the newest engine there is.
 - A version in the library never changes. `library back` takes back the newest, and
   the one before it is the newest again.
+- `library delete` is only for when the user asked for that one version, in their own words.
+  Putting up and taking back need no such word once the library is open.
 - What `cup get` says is agreed with Bombers: `../docs/features/what-lives-where.md`.
 - The data's format changes by adding a file to `schema/`, never by editing one.
 - Anything unclear is a no. Details of what went wrong go to Astral's log, not out.

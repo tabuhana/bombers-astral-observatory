@@ -240,6 +240,52 @@ async fn a_picture_and_a_friend_who_opens_it() {
 }
 
 #[tokio::test]
+async fn how_much_is_kept_and_who_decides_that() {
+    let fake = Fake::start().await;
+    let anju = on_as(&fake, "7", "Anju", &[""]).await;
+    let kafei = on_as(&fake, "8", "Kafei", &[""]).await;
+    let picture = Thing::called("picture").unwrap();
+    let file = kafei.cup.home.folder.join("my picture.png");
+    std::fs::write(&file, DOT).unwrap();
+    let file = file.to_string_lossy().to_string();
+    let used = kafei.cup.space().await.unwrap();
+    assert_eq!(used, "You use 0 bytes of 1 GB.");
+    let told = anju.cup.everyone().await.unwrap_err().to_string();
+    assert_eq!(told, "Only admins can do that.");
+
+    let code = anju.cup.friends().await.unwrap().code;
+    fake.store.make_owner(&code).await.unwrap().unwrap();
+    let everyone = anju.cup.everyone().await.unwrap();
+    assert_eq!(
+        everyone,
+        "Everyone can keep 1 GB.\n\nAnju: 0 bytes, owner\nKafei: 0 bytes of 1 GB"
+    );
+    for (much, name, said) in [
+        ("2gb", "kafei", "Kafei can keep 2 GB now."),
+        ("0MB", "", "Everyone can keep 0 bytes now."),
+        ("usual", "Kafei", "Kafei can keep what everyone can now."),
+    ] {
+        assert_eq!(anju.cup.limit(much, name).await.unwrap(), said);
+    }
+    let told = anju.cup.limit("lots", "Kafei").await.unwrap_err();
+    assert_eq!(told.to_string(), "Type how much, like 2GB or 500MB.");
+    let told = kafei.cup.fill(picture, &file).await.unwrap_err();
+    assert!(told.to_string().starts_with("There's no room"), "{told}");
+
+    let said = anju.cup.make_admin("Kafei", true).await.unwrap();
+    assert_eq!(said, "Kafei is an admin now.");
+    kafei.cup.fill(picture, &file).await.unwrap();
+    let used = kafei.cup.space().await.unwrap();
+    assert!(
+        used.contains("Admins have no limit.\n  picture: "),
+        "{used}"
+    );
+    let said = anju.cup.make_admin("Kafei", false).await.unwrap();
+    assert_eq!(said, "Kafei isn't an admin anymore.");
+    assert!(kafei.cup.everyone().await.is_err());
+}
+
+#[tokio::test]
 async fn a_location_is_a_real_place() {
     let fake = Fake::start().await;
     let anju = on_as(&fake, "7", "Anju", &["", "2", "no", ""]).await;

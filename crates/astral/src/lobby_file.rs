@@ -1,12 +1,12 @@
 //! Lobbies on disk.
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use shared::Make;
 
 use crate::friends::{are_friends, blocks};
 use crate::lobby::{Asked, Lobby, Sitting};
-use crate::store::{Person, Store, now};
+use crate::store::{Person, Store, now, whole};
 
 /// A host's copy of its match.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,9 +221,4 @@ fn a_match(db: &Connection, lobby: &str) -> Result<Option<Match>> {
         })
     });
     Ok(kept.optional()?)
-}
-
-// SQLite has no unsigned numbers, and nothing below zero is ever written.
-fn whole(row: &Row, column: usize) -> rusqlite::Result<u64> {
-    Ok(row.get::<_, i64>(column)?.max(0) as u64)
 }

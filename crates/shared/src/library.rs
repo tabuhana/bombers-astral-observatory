@@ -62,6 +62,9 @@ pub struct Version {
     /// Taken back, so nobody new gets it.
     #[serde(default)]
     pub back: bool,
+    /// Its file is deleted too. It stays named, so its number is never used again.
+    #[serde(default)]
+    pub gone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +228,7 @@ mod tests {
             needs: needs.iter().map(need).collect(),
             source: None,
             back: false,
+            gone: false,
         }
     }
 

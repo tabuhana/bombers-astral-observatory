@@ -224,6 +224,12 @@ impl Lobbies {
                     return Err(Why::TooMuch.into());
                 }
                 let mut room = self.seated(line, talk).await?;
+                let me = line.person.id.clone();
+                room.lobby.is_host(&me, host)?;
+                let (lobby, size) = (room.lobby.id.clone(), block.len() as u64);
+                if !self.store.fits_match(me, lobby, size).await? {
+                    return Err(Why::NoRoom.into());
+                }
                 let newer = Match {
                     number: host,
                     version,

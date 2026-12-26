@@ -11,8 +11,8 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, StatusCode};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{
-    CONNECT, Change, Device, End, FRIENDS, Friends, FromAstral, Heard, Invite, Kind, LARGEST_SAID,
-    Lobby, Make, Play, Say, To, ToAstral, Why,
+    ADMIN, CONNECT, Change, Decide, Device, End, FRIENDS, Friends, FromAstral, Heard, Invite, Kind,
+    LARGEST_SAID, Lobby, Make, Play, SPACE, Say, Space, To, ToAstral, Why,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::JoinHandle;
@@ -527,6 +527,44 @@ async fn a_match_with_secrets_waits_for_its_host_and_then_ends() {
     assert_eq!(lobby.host.who, two.anju.id);
     assert_eq!(two.plays.gone().await, End::Over);
     two.plays.makes(2, true).await;
+}
+
+#[tokio::test]
+async fn a_match_counts_as_its_hosts_space() {
+    let fake = Fake::start_with(fast).await;
+    let mut two = two(&fake, 2, true).await;
+    let code = two.kafei.sees(&fake).await.code;
+    fake.store.make_owner(&code).await.unwrap().unwrap();
+    let limit = Client::new().post(fake.url(ADMIN));
+    let limit = limit.json(&Decide::Limit { bytes: 10 });
+    let limit = limit.bearer_auth(&two.kafei.key).send().await.unwrap();
+    assert_eq!(limit.status(), StatusCode::OK);
+    let keep = |version, long| Play::Keep {
+        host: 1,
+        version,
+        block: "x".repeat(long),
+    };
+
+    two.hosts.play(keep(1, 10)).await;
+    let saved = async {
+        loop {
+            let space = Client::new().get(fake.url(SPACE));
+            let space = space.bearer_auth(&two.anju.key).send().await.unwrap();
+            let space: Space = space.json().await.unwrap();
+            if let Some(kept) = space.things.first() {
+                return (kept.what.clone(), space.used);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let saved = timeout(Duration::from_secs(10), saved).await.unwrap();
+    assert_eq!(saved, ("saved matches".to_string(), 10));
+
+    two.hosts.play(keep(2, 11)).await;
+    assert_eq!(two.hosts.no().await, Why::NoRoom);
+    two.hosts.play(keep(3, 9)).await;
+    two.hosts.say(To::All, Some(1), "goes on").await;
+    assert_eq!(two.plays.said().await, "goes on");
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 //! Communion: what passes between a computer and Astral. Typed `cup`.
 
+mod admin;
 mod astral;
 mod browser;
 mod device;
@@ -19,6 +20,7 @@ mod pictures;
 mod places;
 mod profile;
 mod sign_in;
+mod space;
 mod status;
 mod stay;
 mod talks;

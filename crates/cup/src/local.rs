@@ -13,7 +13,8 @@ use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
-    Change, Changed, Edit, Edited, Found, Friends, Heard, Look, Mine, Play, Status, Theirs,
+    Change, Changed, Decide, Decided, Edit, Edited, Everyone, Found, Friends, Heard, Look, Mine,
+    Play, Space, Status, Theirs,
 };
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -45,6 +46,9 @@ pub enum Ask {
     View(String),
     Edit(Edit),
     Look(Look),
+    Space,
+    Everyone,
+    Decide(Decide),
     /// From here on every line in is a `Play` and every line out a `Heard`, until either
     /// side closes.
     Play,
@@ -90,6 +94,11 @@ pub enum Answer {
     /// None while Astral has nowhere to keep pictures.
     Picture(Option<Edited>),
     Seen(bool),
+    Space(Space),
+    /// None when they aren't an admin.
+    Everyone(Option<Everyone>),
+    /// The same.
+    Decided(Option<Decided>),
     Trouble(String),
 }
 

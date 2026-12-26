@@ -5,6 +5,7 @@ mod manifest;
 mod pack;
 mod seal;
 
+use std::collections::BTreeSet;
 use std::fs::File;
 
 use anyhow::{Context, Result, bail};
@@ -39,6 +40,7 @@ pub struct Entry {
 pub enum Did {
     PutUp,
     TookBack,
+    Deleted,
 }
 
 /// Says what would go up, and sends nothing.
@@ -91,10 +93,10 @@ impl Library {
             ..
         } = new;
         if let Some(there) = list.find(&thing, &version) {
-            if there.file == packed.file {
+            if there.file == packed.file && !there.back {
                 return Ok(format!("{thing} {version} is up already."));
             }
-            bail!("There's another {thing} {version} up already. Give this one a new version.");
+            bail!("There was a {thing} {version} already. Give this one a new version.");
         }
         let up = list.things.entry(thing.clone()).or_default();
         if let Some(last) = up.last().filter(|last| !newer(&version, &last.version)) {
@@ -113,6 +115,7 @@ impl Library {
             needs,
             source,
             back: false,
+            gone: false,
         });
         if lost(&list).contains(&format!("{thing} {version}")) {
             bail!(
@@ -120,7 +123,8 @@ impl Library {
             );
         }
         self.bucket.put(&file, packed.zip).await?;
-        self.publish(list, by, Did::PutUp, &thing, &version).await?;
+        let up = [(thing.clone(), version.clone())];
+        self.publish(list, by, Did::PutUp, &up).await?;
         Ok(format!("{thing} {version} is up."))
     }
 
@@ -141,14 +145,67 @@ impl Library {
             let lost = lost.join(", ");
             bail!("{lost} can't do without {thing} {newest}. Nothing was changed.");
         }
-        self.publish(list, by, Did::TookBack, thing, &newest)
-            .await?;
+        let back = [(thing.to_string(), newest.clone())];
+        self.publish(list, by, Did::TookBack, &back).await?;
         Ok(match before {
             Some(before) => {
                 format!("{thing} is {before} again, and nobody gets {newest} any more.")
             }
             None => format!("Nobody gets {thing} any more: there was only {newest}."),
         })
+    }
+
+    /// Deletes a version's file for good. Without `by` it only says what would go.
+    pub async fn delete(
+        &self,
+        (thing, version): (&str, &str),
+        by: Option<&str>,
+        say: impl Fn(&str),
+    ) -> Result<String> {
+        let _turn = turn()?;
+        let before = self.list().await?;
+        let one = before.find(thing, version);
+        let one = one.with_context(|| format!("There's no {thing} {version} in the library."))?;
+        let mut list = before.clone();
+        let mut going = Vec::new();
+        for (name, versions) in &mut list.things {
+            for same in versions.iter_mut().filter(|same| same.file == one.file) {
+                (same.back, same.gone) = (true, true);
+                going.push((name.clone(), same.version.clone()));
+            }
+        }
+        let lost = lost(&list);
+        if !lost.is_empty() {
+            let lost = lost.join(", ");
+            bail!("{lost} can't do without {thing} {version}. Nothing was deleted.");
+        }
+
+        say(&format!(
+            "One file of {}, for good. It is:",
+            bytes(one.size)
+        ));
+        for (name, version) in &going {
+            say(&format!("  {name} {version}"));
+        }
+        for name in going.iter().map(|(name, _)| name).collect::<BTreeSet<_>>() {
+            let (was, is) = (newest(&before, name), newest(&list, name));
+            match is {
+                _ if was == is => {}
+                Some(is) => say(&format!("After that, {name} is {is} again.")),
+                None => say(&format!("After that, nobody gets {name} any more.")),
+            }
+        }
+        say("Whoever has it on their PC already keeps it.");
+        let Some(by) = by else {
+            return Ok("Nothing was deleted.".to_string());
+        };
+        // Again after the bucket failed: only the file is left to do.
+        if list != before {
+            self.publish(list, by, Did::Deleted, &going).await?;
+        }
+        let deleted = self.bucket.delete(&format!("{FILES}/{}", one.file)).await;
+        deleted.context("Nobody gets it any more, but its file is still there. Try again.")?;
+        Ok("It's deleted.".to_string())
     }
 
     /// Empty before anything is put up.
@@ -170,8 +227,7 @@ impl Library {
         mut list: List,
         by: &str,
         did: Did,
-        thing: &str,
-        version: &str,
+        what: &[(String, String)],
     ) -> Result<()> {
         list.number += 1;
         let list = self.seal.seal(serde_json::to_string(&list)?);
@@ -181,13 +237,14 @@ impl Library {
         }
         // Written down first: one line too many is better than one that's missing.
         let mut log = self.log().await?;
-        log.push(Entry {
-            when: Timestamp::now(),
+        let when = Timestamp::now();
+        log.extend(what.iter().map(|(thing, version)| Entry {
+            when,
             by: by.to_string(),
             did,
-            thing: thing.to_string(),
-            version: version.to_string(),
-        });
+            thing: thing.clone(),
+            version: version.clone(),
+        }));
         self.bucket.put(LOG, serde_json::to_vec(&log)?).await?;
         self.bucket.put(LIST, list).await
     }
@@ -198,6 +255,11 @@ impl Library {
         };
         Ok(Some(serde_json::from_slice(&found.bytes().await?)?))
     }
+}
+
+fn newest<'a>(list: &'a List, thing: &str) -> Option<&'a str> {
+    let picks = list.picks(thing, u32::MAX).ok()?;
+    Some(&picks[0].version)
 }
 
 /// Whatever is up without all it needs.

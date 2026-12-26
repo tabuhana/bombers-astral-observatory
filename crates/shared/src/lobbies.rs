@@ -250,6 +250,8 @@ pub enum Why {
     NotInOne,
     AlreadyInOne,
     TooMuch,
+    /// For a match, in what its host may keep on Astral. The match itself goes on.
+    NoRoom,
     NotUnderstood,
 }
 

@@ -1,5 +1,6 @@
 //! Astral: the server where Bombers people meet.
 
+mod admin;
 mod app;
 mod connect;
 mod discord;
@@ -20,6 +21,7 @@ mod remake;
 mod room;
 mod settings;
 mod sign_in;
+mod space;
 mod store;
 mod town_list;
 

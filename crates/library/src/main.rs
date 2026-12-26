@@ -52,6 +52,21 @@ enum Command {
         #[arg(long)]
         by: String,
     },
+    /// Delete a version for good, only when the user asked for exactly that
+    ///
+    /// Shows what would go, and what still needs it. Nothing goes without --for-good.
+    Delete {
+        /// Like game/chess
+        thing: String,
+        /// Like 6.0.0
+        version: String,
+        /// Really delete it. It can't be undone
+        #[arg(long, requires = "by")]
+        for_good: bool,
+        /// Who does it: the session's name
+        #[arg(long)]
+        by: Option<String>,
+    },
     /// What's in the library
     List,
     /// What went up, when, and who did it
@@ -109,6 +124,16 @@ async fn run(command: Command) -> Result<String> {
             }
         }
         Command::Back { thing, by } => kept::library()?.back(&thing, &by).await,
+        Command::Delete {
+            thing,
+            version,
+            for_good,
+            by,
+        } => {
+            let by = by.as_deref().filter(|_| for_good);
+            let say = |line: &str| println!("{line}");
+            kept::library()?.delete((&thing, &version), by, say).await
+        }
         Command::List => list().await,
         Command::Log => log().await,
         Command::Key { copy, take: false } => kept::make_key(&copy),
@@ -122,7 +147,11 @@ async fn list() -> Result<String> {
     let mut lines = Vec::new();
     for (thing, versions) in &list.things {
         for one in versions.iter().rev() {
-            let back = if one.back { ", taken back" } else { "" };
+            let back = match (one.gone, one.back) {
+                (true, _) => ", deleted",
+                (_, true) => ", taken back",
+                _ => "",
+            };
             let (version, size) = (&one.version, bytes(one.size));
             lines.push(format!(
                 "{thing} {version}  {size}, from Bombers {}{back}",
@@ -142,6 +171,7 @@ async fn log() -> Result<String> {
         let did = match entry.did {
             Did::PutUp => "put up",
             Did::TookBack => "took back",
+            Did::Deleted => "deleted",
         };
         let when = entry.when.strftime("%Y-%m-%d %H:%M UTC");
         let (by, thing, version) = (&entry.by, &entry.thing, &entry.version);

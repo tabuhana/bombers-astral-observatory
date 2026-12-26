@@ -9,10 +9,14 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::{get, post, put};
 use axum::serve::ListenerExt;
 use bucket::Bucket;
-use shared::{CLAIM, CONNECT, FRIENDS, LIBRARY, PICTURES, PLACES, PROFILE, SIGN_IN, STATUS, Start};
+use shared::{
+    ADMIN, CLAIM, CONNECT, FRIENDS, LIBRARY, PICTURES, PLACES, PROFILE, SIGN_IN, SPACE, STATUS,
+    Start,
+};
 use tokio::net::TcpListener;
 use tower_http::timeout::TimeoutLayer;
 
+use crate::admin;
 use crate::connect::connect;
 use crate::discord::Discord;
 use crate::friends;
@@ -27,6 +31,7 @@ use crate::places::{Places, look};
 use crate::problem::Problem;
 use crate::profile;
 use crate::sign_in::{self, Waiting};
+use crate::space;
 use crate::store::Store;
 
 const LONGEST: Duration = Duration::from_secs(30);
@@ -150,6 +155,8 @@ fn routes(astral: Arc<Astral>) -> Router {
         .route(FRIENDS, get(friends::list).post(friends::change))
         .route(STATUS, post(friends::status))
         .route(PLACES, post(look))
+        .route(SPACE, get(space::mine))
+        .route(ADMIN, get(admin::everyone).post(admin::decide))
         .route(LIBRARY, get(library::list))
         .route(&format!("{LIBRARY}/{{file}}"), get(library::file))
         .route(PROFILE, get(profile::mine).post(profile::edit))
