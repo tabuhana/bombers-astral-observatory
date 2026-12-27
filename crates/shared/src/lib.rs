@@ -1,6 +1,7 @@
 //! Everything `cup` and Astral send each other, written once so they can't disagree.
 
 mod admin;
+mod calls;
 mod device;
 mod direct;
 mod emoji;
@@ -25,6 +26,10 @@ mod things;
 use serde::{Deserialize, Serialize};
 
 pub use admin::{ADMIN, Decide, Decided, Everyone, Role, Someone};
+pub use calls::{
+    Call, CallEnd, CallHeard, CallNow, CallPerson, CallSeat, CallWhy, Caller, InCall,
+    LARGEST_PASSED, MOST_IN_CALL, Ringing, Rung,
+};
 pub use device::{Device, Kind};
 pub use direct::{Between, Direct, Passes, Passing, With as DirectWith};
 pub use emoji::good_emoji;
@@ -39,9 +44,9 @@ pub use lobbies::{
     MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, SentInvite, To, ToAstral, Why,
 };
 pub use messages::{
-    Attached, Chat, Do, LONGEST_MESSAGE, LookUp, MESSAGE_FILES, MESSAGE_PICTURES, MOST_EMOJI,
-    MOST_PINS, MOST_REACTIONS, Match, Message, Near, PAGE, Page, Picture, Reaction, Reply, Told,
-    Unsent, Uploaded, With,
+    Attached, Called, Chat, Do, LONGEST_MESSAGE, LookUp, MESSAGE_FILES, MESSAGE_PICTURES,
+    MOST_EMOJI, MOST_PINS, MOST_REACTIONS, Match, Message, Near, PAGE, Page, Picture, Reaction,
+    Reply, Told, Unsent, Uploaded, With,
 };
 pub use name::good_name;
 pub use news::News;
@@ -147,6 +152,10 @@ pub enum FromAstral {
     /// The whole list, once it was asked for with `ToAstral::Friends`, and again whenever
     /// something in it is different.
     Friends(Friends),
+    /// This page may look different to them now: a friend's, or their own.
+    Profile {
+        of: String,
+    },
     /// Every chat, once it was asked for with `ToAstral::Friends`, before anything else
     /// about one. Again when a friendship begins or ends.
     Chats {
@@ -168,6 +177,16 @@ pub enum FromAstral {
     Straight {
         friend: String,
         now: Straight,
+    },
+    /// A program is in a call now, or back in it.
+    InCall {
+        talk: u32,
+        seat: CallSeat,
+    },
+    /// For a program that asked with `ToAstral::Calls`.
+    Call {
+        talk: u32,
+        heard: CallHeard,
     },
     /// The answer to a `Do` or a `LookUp`.
     Told {

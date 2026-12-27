@@ -5,11 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use shared::{Chat, Do, FromAstral, LookUp, Told};
+use shared::{Chat, Do, FromAstral, LookUp, Message, Told};
 use tokio::sync::{Mutex, Semaphore, mpsc};
 use tokio::time::{Instant, sleep_until};
 
 use crate::app::Astral;
+use crate::call_file::Line;
+use crate::chats::as_told_to;
 use crate::room::{Out, text};
 use crate::seal::Seal;
 
@@ -153,20 +155,42 @@ impl Astral {
             (changed.theirs, &friend, me),
         ];
         for (_, person, other) in hear.into_iter().filter(|(hears, ..)| *hears) {
-            let chat = self.chat_with(seal, person, other).await?;
-            let Some(chat) = chat else {
-                continue;
-            };
-            if let Some(message) = &changed.message {
-                let hears = FromAstral::Message {
-                    friend: other.to_string(),
-                    message: message.clone(),
-                };
-                self.news.send_to(person, &hears);
-            }
-            self.news.send_to(person, &FromAstral::Chat { chat });
+            let message = changed.message.as_ref();
+            self.tell_chat(seal, person, other, message).await?;
         }
         Ok(Told::Done)
+    }
+
+    async fn tell_chat(
+        &self,
+        seal: &Arc<Seal>,
+        person: &str,
+        other: &str,
+        message: Option<&Message>,
+    ) -> Result<()> {
+        let Some(chat) = self.chat_with(seal, person, other).await? else {
+            return Ok(());
+        };
+        if let Some(message) = message {
+            let hears = FromAstral::Message {
+                friend: other.to_string(),
+                message: as_told_to(person, message.clone()),
+            };
+            self.news.send_to(person, &hears);
+        }
+        self.news.send_to(person, &FromAstral::Chat { chat });
+        Ok(())
+    }
+
+    /// A call is over, and stands in their chat.
+    pub(crate) async fn tell_line(&self, line: Line) -> Result<()> {
+        let Some(seal) = &self.messages.seal else {
+            return Ok(());
+        };
+        let _turn = self.messages.telling.lock().await;
+        let Line { by, to, message } = line;
+        self.tell_chat(seal, &by, &to, Some(&message)).await?;
+        self.tell_chat(seal, &to, &by, Some(&message)).await
     }
 
     async fn chat_with(&self, seal: &Arc<Seal>, person: &str, other: &str) -> Result<Option<Chat>> {

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Other, Place};
@@ -67,6 +69,10 @@ pub enum Edit {
     Clear {
         what: String,
     },
+    /// Fills many at once, and clears those with nothing. All of them, or none.
+    Dress {
+        things: BTreeMap<String, Option<String>>,
+    },
     Show {
         what: String,
         to: Shown,
@@ -79,6 +85,11 @@ pub enum Edit {
     Leave {
         group: String,
         friends: Vec<String>,
+    },
+    /// It keeps who is in it and all it sees.
+    Rename {
+        group: String,
+        to: String,
     },
     /// What only that group saw, nobody sees anymore.
     Drop {

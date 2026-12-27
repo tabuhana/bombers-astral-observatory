@@ -135,11 +135,69 @@ async fn a_group_sees_what_it_is_shown_until_it_isnt() {
 
     anju.groups("close", &kafei).await;
     assert_eq!(kafei.sees(&anju).await, ["birthday"]);
-    let group = "close".to_string();
-    assert_eq!(anju.edits(Edit::Drop { group }).await, Edited::Done);
+    anju.groups("Inn", &cremia).await;
+    let rename = |group: &str, to: &str| {
+        let (group, to) = (group.to_string(), to.to_string());
+        anju.edits(Edit::Rename { group, to })
+    };
+    let taken = rename("close", "inn").await;
+    assert!(matches!(taken, Edited::Wrong { .. }));
+    let group = "Farm".to_string();
+    assert_eq!(rename("Farm", "Ranch").await, Edited::NoGroup { group });
+    assert_eq!(rename("close", "CLOSE").await, Edited::Done);
+    assert_eq!(rename("close", "Game night").await, Edited::Done);
+    assert_eq!(kafei.sees(&anju).await, ["birthday"]);
+    for group in ["Inn", "game night"] {
+        let group = group.to_string();
+        assert_eq!(anju.edits(Edit::Drop { group }).await, Edited::Done);
+    }
     assert!(kafei.sees(&anju).await.is_empty());
     let mine = anju.mine().await;
     assert!(mine.groups.is_empty() && mine.things[0].shown == Shown::default());
+}
+
+#[tokio::test]
+async fn a_whole_set_goes_on_at_once_or_not_at_all() {
+    let fake = Fake::start().await;
+    let anju = Someone::new(&fake, "Anju").await;
+    let dress = |things: &[(&str, Option<&str>)]| {
+        let things = things.iter().map(|(what, text)| {
+            let text = text.map(str::to_string);
+            (what.to_string(), text)
+        });
+        let things = things.collect();
+        anju.edits(Edit::Dress { things })
+    };
+    let worn = async || {
+        let things = anju.mine().await.things.into_iter();
+        let things = things.map(|one| format!("{} {}", one.said.what, one.said.text));
+        things.collect::<Vec<_>>()
+    };
+    anju.says("about", "Innkeeper").await;
+    let set = [
+        ("banner", Some("tide")),
+        ("name-color", Some("#7AA2F7 #bb9af7")),
+        ("frame", None),
+    ];
+    assert_eq!(dress(&set).await, Edited::Done);
+    let on = [
+        "about Innkeeper",
+        "banner tide",
+        "name-color #7aa2f7 #bb9af7",
+    ];
+    assert_eq!(worn().await, on);
+    for bad in [
+        ("page-effect", Some("<b>")),
+        ("wings", Some("big")),
+        ("picture", Some("01ABC.png")),
+        ("location", Some("Clock Town")),
+    ] {
+        let went = dress(&[("banner", None), ("bubble", Some("hi")), bad]).await;
+        assert!(matches!(went, Edited::Wrong { .. }), "{bad:?}");
+        assert_eq!(worn().await, on);
+    }
+    assert_eq!(dress(&[("banner", None)]).await, Edited::Done);
+    assert_eq!(worn().await.len(), 2);
 }
 
 #[tokio::test]

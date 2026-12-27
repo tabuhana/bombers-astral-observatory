@@ -1,3 +1,4 @@
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -16,7 +17,7 @@ use crate::app::{Astral, Pace};
 use crate::lobbies::Line;
 use crate::messages::{self, Asks};
 use crate::room::{Out, text};
-use crate::store::Session;
+use crate::store::{Person, Session};
 
 const LONGEST: usize = 1024 * 1024;
 
@@ -39,20 +40,32 @@ pub async fn connect(
             let (sends, hears) = line.split();
             let plays = Plays::default();
             let (asks, asked) = messages::waiting();
-            let to = (me.as_str(), &out, asks);
-            // An error here is a line that broke, which is how most of them end.
-            let broke = tokio::select! {
-                _ = send(sends, &out, &plays, &astral.pace) => None,
-                heard = hear(hears, &mut programs, to, &plays, &astral) => heard.err(),
-                () = messages::work(&astral, me, &out, asked) => None,
-                () = until_signed_out(&session, &astral) => None,
+            let to = (&session.person, &out, asks);
+            let over = Notify::new();
+            let others = async {
+                tokio::select! {
+                    // An error here is a line that broke, which is how most of them end.
+                    _ = send(sends, &out, &plays, &astral.pace) => {}
+                    () = messages::work(&astral, me, &out, asked) => {}
+                    () = until_signed_out(&session, &astral) => {}
+                }
+                over.notify_one();
+            };
+            // What it has begun it also finishes: other people may still have to be told.
+            let heard = {
+                let mut hears = pin!(hear(hears, &mut programs, to, (&plays, &over), &astral));
+                tokio::select! {
+                    heard = &mut hears => heard,
+                    () = others => hears.await,
+                }
             };
             astral.news.forget(me, &out);
             astral.leave(me, &out).await;
             let left = astral.lobbies.hang_up(programs).await;
+            let left = left.and(astral.drop_calls(me, &out).await);
             drop(here);
             astral.news.about(me);
-            for error in broke.into_iter().chain(left.err()) {
+            for error in heard.err().into_iter().chain(left.err()) {
                 eprintln!("line: {error:#}");
             }
         })
@@ -106,25 +119,37 @@ async fn send(
 async fn hear(
     mut line: SplitStream<WebSocket>,
     programs: &mut Line,
-    (me, out, asks): (&str, &Arc<Out>, Asks),
-    plays: &Plays,
+    (person, out, asks): (&Person, &Arc<Out>, Asks),
+    (plays, over): (&Plays, &Notify),
     astral: &Arc<Astral>,
 ) -> Result<()> {
+    let me = person.id.as_str();
     let mut flow = Flow::new(Instant::now());
     let mut told = false;
     loop {
         // A sleeping laptop never hangs up.
         let gone = plays.pick(astral.pace.gone_playing, astral.pace.gone);
-        let Ok(Some(Ok(said))) = timeout(gone, line.next()).await else {
+        let next = tokio::select! {
+            biased;
+            () = over.notified() => return Ok(()),
+            next = timeout(gone, line.next()) => next,
+        };
+        let Ok(Some(Ok(said))) = next else {
             return Ok(());
         };
+        // Someone else can end a call, and every answer to a ping comes by here.
+        plays.set(programs.plays() || astral.calls.holds(me, out));
         let Message::Text(said) = said else {
             continue;
         };
         let wait = flow.after(said.len(), Instant::now());
         // Even a sleep of nothing takes a millisecond or more.
         if !wait.is_zero() {
-            sleep(wait).await;
+            tokio::select! {
+                biased;
+                () = over.notified() => return Ok(()),
+                () = sleep(wait) => {}
+            }
         }
         // From a newer `cup`, or not from one at all.
         match serde_json::from_str(&said) {
@@ -138,12 +163,14 @@ async fn hear(
             Ok(ToAstral::Straight { friend, spot }) => {
                 astral.straight(me, friend, spot, out).await?;
             }
-            Ok(said) => {
-                astral.lobbies.hear(programs, said).await?;
-                plays.set(programs.plays());
-            }
+            Ok(ToAstral::Calls { talk, seat }) => astral.listen(person, out, talk, seat).await?,
+            Ok(ToAstral::Call { talk, call }) => astral.call(person, out, talk, call).await?,
+            Ok(ToAstral::LeaveCall { seat }) => astral.left_call(me, seat).await?,
+            Ok(ToAstral::CallsClosed { talk }) => astral.stop_listening(me, out, talk).await?,
+            Ok(said) => astral.lobbies.hear(programs, said).await?,
             Err(_) => {}
         }
+        plays.set(programs.plays() || astral.calls.holds(me, out));
     }
 }
 

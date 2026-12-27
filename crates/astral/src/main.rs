@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use astral::{
-    Astral, Places, Seal, Settings, Source, Store, Wanted, hand_over, keep_finding, keep_lobbies,
-    keep_news, keep_tidy, pictures_bucket, serve,
+    Astral, Places, Seal, Settings, Source, Store, Wanted, hand_over, keep_calls, keep_finding,
+    keep_lobbies, keep_news, keep_tidy, pictures_bucket, serve,
 };
 use tokio::net::{TcpListener, UdpSocket};
 
@@ -108,6 +108,7 @@ async fn run() -> Result<()> {
     let astral = Arc::new(astral);
     tokio::spawn(keep_tidy(astral.clone()));
     tokio::spawn(keep_lobbies(astral.clone()));
+    tokio::spawn(keep_calls(astral.clone()));
     tokio::spawn(keep_news(astral.clone()));
     serve(door, astral).await
 }

@@ -58,6 +58,7 @@ impl Astral {
             Ask::Who
             | Ask::Off
             | Ask::Play
+            | Ask::Calls
             | Ask::Watch
             | Ask::Chat(_)
             | Ask::ReadChat(_)

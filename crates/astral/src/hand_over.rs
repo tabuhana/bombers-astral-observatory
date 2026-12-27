@@ -13,7 +13,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use rusqlite::{Connection, OptionalExtension, params};
-use shared::friend_code;
+use shared::{Called, friend_code};
 
 use crate::chats::{COLUMNS, Kept};
 use crate::message_files::{Along, open};
@@ -254,6 +254,10 @@ fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result
             };
             // Further lines stand in, so nobody can write one that looks like another's.
             let words = said.words.replace('\n', "\n    ");
+            let words = match kept.call {
+                Some(call) => in_words(&call),
+                None => words,
+            };
             writeln!(out, "{}  {by}{edited}: {words}", when(kept.at)?)?;
             let Some(there) = Along::find(db, kept.chat, kept.at)? else {
                 continue;
@@ -268,6 +272,14 @@ fn write(db: &Connection, seal: &Seal, whose: &Whose, wanted: &Wanted) -> Result
     }
     let text = out;
     Ok(Taken { text, files })
+}
+
+fn in_words(call: &Called) -> String {
+    let kind = if call.video { "video call" } else { "call" };
+    match call.lasted {
+        Some(lasted) => format!("[{kind}, {lasted} seconds]"),
+        None => format!("[{kind}, nobody picked up]"),
+    }
 }
 
 #[cfg(test)]

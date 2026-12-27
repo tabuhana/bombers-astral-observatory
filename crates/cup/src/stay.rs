@@ -2,6 +2,7 @@
 //! connects, so no other command can turn `cup` on by itself.
 
 use std::io::Write;
+use std::pin::pin;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -11,7 +12,7 @@ use interprocess::local_socket::tokio::Listener;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use crate::astral::Astral;
 use crate::line::Line;
@@ -22,8 +23,10 @@ use crate::{Cup, Home, home, inherit};
 
 const FIRST_WAIT: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
-// Someone else hosts a match 10 seconds after its host is gone.
+// Someone else hosts a match 10 seconds after its host is gone, and a call waits 30.
 const LONGEST_WAIT_PLAYING: Duration = Duration::from_secs(4);
+
+const GOODBYE: Duration = Duration::from_secs(1);
 
 /// What it tells the `cup on` that started it, once.
 #[derive(Debug, Serialize, Deserialize)]
@@ -110,11 +113,19 @@ pub async fn stay(home: &Home) -> Result<()> {
     });
     let programs = Arc::new(Programs::new(&home.folder));
     line.is_there(&programs);
+    let mut line = pin!(keep(home, key, line, &now, &programs));
     let off = tokio::select! {
         off = local::answer(door, &now, &astral, &programs) => Some(off?),
-        () = keep(home, key, line, &now, &programs) => None,
+        () = &mut line => None,
         () = programs.screens.upload(&astral) => None,
     };
+    if off.is_some() {
+        let goodbye = timeout(GOODBYE, programs.calls.off());
+        tokio::select! {
+            _ = goodbye => {}
+            () = line => {}
+        }
+    }
     programs.directs.off().await;
     home.take_sign();
     // Off is only said once `cup on` would work again.
@@ -152,7 +163,7 @@ async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, progr
                 Ok(Some(line)) => break line,
                 Ok(None) => return,
                 Err(_) => {
-                    let longest = match programs.talks.play() {
+                    let longest = match programs.need_the_line() {
                         true => LONGEST_WAIT_PLAYING,
                         false => LONGEST_WAIT,
                     };

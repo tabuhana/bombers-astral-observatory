@@ -18,8 +18,7 @@ use tokio::sync::OwnedSemaphorePermit;
 use ulid::Ulid;
 
 use crate::app::Astral;
-use crate::chats::chat_of;
-use crate::friends::are_friends;
+use crate::chats::{chat_of, may_read};
 use crate::pictures::{NEVER_CAME, NotMade, shown};
 use crate::problem::Problem;
 use crate::seal::Seal;
@@ -284,7 +283,7 @@ impl Store {
 
     async fn file_in(&self, me: String, friend: String, version: String) -> Result<Option<String>> {
         self.with(move |db| {
-            if !are_friends(db, &me, &friend)? {
+            if !may_read(db, &me, &friend)? {
                 return Ok(None);
             }
             let chat = chat_of(db, &me, &friend)?;

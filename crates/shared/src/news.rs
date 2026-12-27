@@ -12,6 +12,11 @@ pub enum News {
     },
     /// The whole list, at first and whenever something in it is different.
     Friends(Friends),
+    /// This page may look different now: a friend's, or their own by their own id. What
+    /// changed while Astral was away isn't said.
+    Profile {
+        of: String,
+    },
     /// Every chat, each time Astral is there again and when a friendship begins or ends.
     /// `you` is their own id.
     Chats {

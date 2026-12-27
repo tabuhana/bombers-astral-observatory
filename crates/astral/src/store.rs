@@ -9,7 +9,7 @@ use ulid::Ulid;
 
 /// How the file got to be what it is. A new step goes at the end, and an old one never
 /// changes: files that took it are out there.
-const STEPS: [&str; 9] = [
+const STEPS: [&str; 10] = [
     include_str!("schema/1.sql"),
     include_str!("schema/2.sql"),
     include_str!("schema/3.sql"),
@@ -19,6 +19,7 @@ const STEPS: [&str; 9] = [
     include_str!("schema/7.sql"),
     include_str!("schema/8.sql"),
     include_str!("schema/9.sql"),
+    include_str!("schema/10.sql"),
 ];
 // Signing in lasts until it goes unused for this long.
 const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);

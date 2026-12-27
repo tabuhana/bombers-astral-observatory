@@ -18,7 +18,7 @@ use crate::talks::ToSend;
 const WAIT: Duration = Duration::from_secs(15);
 // Astral makes a sound every 25 seconds.
 const SILENT: Duration = Duration::from_secs(60);
-// And every 2 while someone here is in a lobby.
+// And every 2 while someone here is in a lobby or a call.
 const SILENT_PLAYING: Duration = Duration::from_secs(6);
 
 /// The open line to Astral.
@@ -96,7 +96,7 @@ async fn until_silent<E>(
     programs: &Programs,
 ) {
     loop {
-        let silent = match programs.talks.play() {
+        let silent = match programs.need_the_line() {
             true => SILENT_PLAYING,
             false => SILENT,
         };

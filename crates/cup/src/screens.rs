@@ -155,6 +155,7 @@ impl Screens {
                 now.friends = Some(friends);
                 now.friends_new = true;
             }
+            FromAstral::Profile { of } => now.tell(&News::Profile { of }),
             FromAstral::Chats { you, chats } => {
                 now.chats(Chats { you, all: chats });
                 self.known.send_replace(now.chats.is_some());

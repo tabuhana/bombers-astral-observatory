@@ -466,7 +466,7 @@ async fn someone_hidden_is_not_given_away() {
 }
 
 #[tokio::test]
-async fn a_chat_is_gone_with_the_friendship_and_back_with_it() {
+async fn a_chat_can_still_be_read_after_the_friendship() {
     let fake = Fake::start().await;
     let (mut anju, mut kafei) = two_friends(&fake).await;
     let (hers, his) = (anju.id.clone(), kafei.id.clone());
@@ -475,9 +475,21 @@ async fn a_chat_is_gone_with_the_friendship_and_back_with_it() {
 
     let id = hers.clone();
     kafei.changes(&fake, Change::Remove { id }).await;
-    for computer in [&mut anju, &mut kafei] {
-        assert!(computer.hears(chats).await.is_empty());
-        assert!(computer.finds("dinner").await.is_empty());
+    for (computer, friend, name) in [(&mut anju, &his, "Kafei"), (&mut kafei, &hers, "Anju")] {
+        let chat = computer.hears(chats).await.remove(0);
+        assert_eq!(chat.name.as_deref(), Some(name));
+        assert_eq!((&chat.friend, chat.new), (friend, 0));
+        assert_eq!(computer.finds("dinner").await, ["dinner?"]);
+        let page = computer.page(friend, Near::Newest, 50).await;
+        assert_eq!(words(&page), ["dinner?"]);
+        let friend = friend.clone();
+        let pin = Do::Pin {
+            friend: friend.clone(),
+            at,
+            on: true,
+        };
+        computer.cannot(pin).await;
+        computer.cannot(Do::Read { friend, at }).await;
     }
     anju.cannot(write(&his, "more", "hello?")).await;
     let friend = his.clone();
@@ -490,6 +502,81 @@ async fn a_chat_is_gone_with_the_friendship_and_back_with_it() {
     let page = kafei.page(&hers, Near::Newest, 50).await;
     assert_eq!(page.messages.len(), 1);
     assert_eq!(page.messages[0].words, None);
+}
+
+/// Everything someone can notice of a friend who removed or blocked them.
+async fn after(blocked: bool) -> Vec<String> {
+    let fake = Fake::start().await;
+    let (mut anju, mut kafei) = two_friends(&fake).await;
+    let (hers, his) = (anju.id.clone(), kafei.id.clone());
+    let picture = kafei.shares(&fake, &hers, "mask", "look").await;
+    let version = picture.picture.unwrap().version;
+    let at = anju.writes(&his, "dinner?").await;
+    kafei.chat().await;
+    anju.settles().await;
+    anju.heard.clear();
+
+    let id = hers.clone();
+    let parts = match blocked {
+        true => Change::Block { id },
+        false => Change::Remove { id },
+    };
+    kafei.changes(&fake, parts).await;
+    let mut noticed = Vec::new();
+    let mut notice = |what: String| {
+        let what = what.replace(&hers, "her").replace(&his, "him");
+        let what = what.replace(&version, "picture");
+        noticed.push(what.replace(&at.to_string(), "then"));
+    };
+    let left = anju.hears(chats).await.remove(0);
+    assert_eq!(left.name.as_deref(), Some("Kafei"));
+    let last = left.last.unwrap().words;
+    notice(format!("{} {last:?}", left.seen.is_some()));
+    notice(anju.cannot(write(&his, "more", "hello?")).await);
+    let friend = his.clone();
+    notice(anju.cannot(Do::Read { friend, at }).await);
+    notice(format!("{:?}", anju.finds("i").await));
+    let page = anju.page(&his, Near::Newest, 50).await;
+    notice(format!("{:?}", words(&page)));
+    let seen = anju.sees(&fake, &his, &version).await;
+    assert_eq!(seen.status(), StatusCode::OK);
+    notice(seen.status().to_string());
+    // Only his own list of chats doesn't have it any more.
+    let theirs = kafei.hears(chats).await;
+    assert_eq!(theirs.is_empty(), blocked);
+    if blocked {
+        assert!(kafei.finds("dinner").await.is_empty());
+        let (friend, near, many) = (hers.clone(), Near::Newest, 50);
+        let look = kafei.looks(LookUp::Page { friend, near, many }).await;
+        assert!(matches!(look, Told::No { .. }));
+        let seen = kafei.sees(&fake, &hers, &version).await;
+        assert_eq!(seen.status(), StatusCode::NOT_FOUND);
+        let id = hers.clone();
+        kafei.changes(&fake, Change::Unblock { id }).await;
+        assert_eq!(kafei.hears(chats).await.len(), 1);
+        assert_eq!(kafei.finds("dinner").await, ["dinner?"]);
+        // Someone who isn't a friend any more can still be blocked.
+        let id = hers.clone();
+        kafei.changes(&fake, Change::Block { id }).await;
+        assert!(kafei.hears(chats).await.is_empty());
+    }
+    anju.settles().await;
+    for said in &anju.heard {
+        notice(match said {
+            FromAstral::Chats { chats, .. } => format!("chats {}", chats.len()),
+            FromAstral::Told { .. } => "told".to_string(),
+            FromAstral::Friends(friends) => format!("friends {}", friends.offline.len()),
+            other => serde_json::to_string(other).unwrap(),
+        });
+    }
+    // Two of these come at the same moment.
+    noticed.sort();
+    noticed
+}
+
+#[tokio::test]
+async fn being_blocked_leaves_a_chat_as_being_removed_does() {
+    assert_eq!(after(true).await, after(false).await);
 }
 
 #[tokio::test]

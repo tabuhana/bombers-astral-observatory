@@ -6,12 +6,14 @@ use std::sync::Arc;
 
 use shared::FromAstral;
 
+use crate::calls::Calls;
 use crate::direct::Directs;
 use crate::screens::Screens;
 use crate::talks::{Talks, ToSend};
 
 pub struct Programs {
     pub talks: Talks,
+    pub calls: Calls,
     pub screens: Arc<Screens>,
     pub directs: Arc<Directs>,
 }
@@ -21,6 +23,7 @@ impl Programs {
         let screens = Arc::new(Screens::new(folder));
         Self {
             talks: Talks::default(),
+            calls: Calls::default(),
             directs: Arc::new(Directs::new(folder, screens.clone())),
             screens,
         }
@@ -31,6 +34,7 @@ impl Programs {
             FromAstral::Seated { .. } | FromAstral::Got { .. } | FromAstral::Heard { .. } => {
                 self.talks.heard(said);
             }
+            FromAstral::InCall { .. } | FromAstral::Call { .. } => self.calls.heard(said),
             FromAstral::Straight { friend, now } => self.directs.heard(friend, now),
             said => {
                 match &said {
@@ -47,14 +51,21 @@ impl Programs {
         }
     }
 
+    /// Whether a dropped line has to be noticed soon.
+    pub fn need_the_line(&self) -> bool {
+        self.talks.play() || self.calls.in_one()
+    }
+
     pub fn connected(&self, line: Arc<ToSend>, finder: Option<SocketAddr>) {
         self.talks.connected(line.clone());
         self.screens.connected(line.clone());
+        self.calls.connected(line.clone(), finder);
         self.directs.connected(line, finder);
     }
 
     pub fn disconnected(&self) {
         self.talks.disconnected();
+        self.calls.disconnected();
         self.screens.disconnected();
         self.directs.disconnected();
     }

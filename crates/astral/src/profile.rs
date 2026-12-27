@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -20,6 +21,10 @@ use crate::problem::Problem;
 use crate::store::{Session, Store};
 
 const MOST_GROUPS: i64 = 50;
+
+/// What each page looks like to one person, only to see that one is different: by id,
+/// their friends' and their own.
+pub(crate) type Pages = HashMap<String, u64>;
 
 /// Whether ?2 may see a row of `profile`, once they're known to be friends.
 pub(crate) const SHOWN: &str = "(everyone OR EXISTS (
@@ -54,7 +59,10 @@ pub async fn edit(
         Edit::Live { number } => astral.places.numbered(number).await?,
         _ => None,
     };
-    let takes_off = matches!(edit, Edit::Clear { .. } | Edit::Fill { .. });
+    let takes_off = matches!(
+        edit,
+        Edit::Clear { .. } | Edit::Fill { .. } | Edit::Dress { .. }
+    );
     let me = session.person.id;
     let went = astral.store.edit(me.clone(), edit, place).await?;
     if takes_off {
@@ -71,34 +79,35 @@ impl Store {
     async fn mine(&self, me: String) -> Result<Mine> {
         self.with(move |db| {
             let db = db.transaction()?;
-            let mut things = Vec::new();
-            let mut rows = db.prepare_cached(
-                "SELECT what, text, place, everyone FROM profile WHERE person = ?1",
-            )?;
-            let mut rows = rows.query([&me])?;
+            whole_page(&db, &me)
+        })
+        .await
+    }
+
+    pub(crate) async fn pages(&self, me: String) -> Result<Pages> {
+        self.with(move |db| {
+            let db = db.transaction()?;
+            let mut pages = HashMap::new();
+            let friends = "SELECT friend FROM friends WHERE person = ?1";
+            for friend in names(&db, friends, [&me])? {
+                pages.insert(friend, DefaultHasher::new());
+            }
+            let mut rows = db.prepare_cached(&format!(
+                "SELECT what, text, place, profile.person FROM friends
+                 JOIN profile ON profile.person = friends.friend
+                 WHERE friends.person = ?1 AND {SHOWN} ORDER BY profile.person, what"
+            ))?;
+            let mut rows = rows.query([&me, &me])?;
             while let Some(row) = rows.next()? {
-                let said = said(row)?;
-                let groups = names(
-                    &db,
-                    "SELECT name FROM friend_groups JOIN shown ON in_group = id
-                     WHERE shown.person = ?1 AND what = ?2 ORDER BY name",
-                    [&me, &said.what],
-                )?;
-                let everyone = row.get(3)?;
-                let shown = Shown { everyone, groups };
-                things.push(Filled { said, shown });
+                let friend: String = row.get(3)?;
+                let page = pages.entry(friend).or_default();
+                serde_json::to_string(&said(row)?)?.hash(page);
             }
-            let mut groups = Vec::new();
-            let called = "SELECT name FROM friend_groups WHERE person = ?1 ORDER BY name";
-            for name in names(&db, called, [&me])? {
-                let friends = members(&db, &me, &name)?;
-                groups.push(Group { name, friends });
-            }
-            Ok(Mine {
-                name: name(&db, &me)?,
-                things,
-                groups,
-            })
+            let mut mine = DefaultHasher::new();
+            serde_json::to_string(&whole_page(&db, &me)?)?.hash(&mut mine);
+            pages.insert(me, mine);
+            let pages = pages.into_iter().map(|(who, page)| (who, page.finish()));
+            Ok(pages.collect())
         })
         .await
     }
@@ -138,15 +147,52 @@ impl Store {
     }
 }
 
+fn whole_page(db: &Connection, me: &str) -> Result<Mine> {
+    let mut things = Vec::new();
+    let mut rows = db.prepare_cached(
+        "SELECT what, text, place, everyone FROM profile WHERE person = ?1 ORDER BY what",
+    )?;
+    let mut rows = rows.query([me])?;
+    while let Some(row) = rows.next()? {
+        let said = said(row)?;
+        let groups = names(
+            db,
+            "SELECT name FROM friend_groups JOIN shown ON in_group = id
+             WHERE shown.person = ?1 AND what = ?2 ORDER BY name",
+            [me, &said.what],
+        )?;
+        let everyone = row.get(3)?;
+        let shown = Shown { everyone, groups };
+        things.push(Filled { said, shown });
+    }
+    let mut groups = Vec::new();
+    let called = "SELECT name FROM friend_groups WHERE person = ?1 ORDER BY name";
+    for name in names(db, called, [me])? {
+        let friends = members(db, me, &name)?;
+        groups.push(Group { name, friends });
+    }
+    Ok(Mine {
+        name: name(db, me)?,
+        things,
+        groups,
+    })
+}
+
 fn change(turn: &Transaction, me: &str, edit: Edit, place: Option<Place>) -> Result<Edited> {
     match edit {
-        Edit::Fill { what, text } => {
-            let Some(thing) = Thing::called(&what) else {
-                return Ok(wrong("A profile has no such thing."));
-            };
-            match thing.good(&text) {
-                Ok(text) => fill(turn, me, thing.word, &text, None, thing.starts_shown())?,
-                Err(why) => return Ok(wrong(&why)),
+        Edit::Fill { what, text } => say(turn, me, &what, &text),
+        Edit::Dress { things } => {
+            for (what, text) in things {
+                let went = match text {
+                    Some(text) => say(turn, me, &what, &text)?,
+                    None => {
+                        take_off(turn, me, &what)?;
+                        Edited::Done
+                    }
+                };
+                if went != Edited::Done {
+                    return Ok(went);
+                }
             }
             Ok(Edited::Done)
         }
@@ -159,10 +205,7 @@ fn change(turn: &Transaction, me: &str, edit: Edit, place: Option<Place>) -> Res
             fill(turn, me, TIMEZONE, &place.timezone, None, false)?;
             Ok(Edited::Done)
         }
-        Edit::Clear { what } => {
-            let clear = "DELETE FROM profile WHERE person = ?1 AND what = ?2";
-            Ok(done(turn.execute(clear, [me, &what])?))
-        }
+        Edit::Clear { what } => Ok(done(take_off(turn, me, &what)?)),
         Edit::Show { what, to } => show(turn, me, &what, &to),
         Edit::Join { group, friends } => join(turn, me, &group, &friends),
         Edit::Leave { group, friends } => {
@@ -176,6 +219,7 @@ fn change(turn: &Transaction, me: &str, edit: Edit, place: Option<Place>) -> Res
             }
             Ok(done(left))
         }
+        Edit::Rename { group, to } => rename(turn, me, group, &to),
         Edit::Drop { group } => {
             let drop = "DELETE FROM friend_groups WHERE person = ?1 AND name = ?2";
             match turn.execute(drop, [me, group.trim()])? {
@@ -184,6 +228,38 @@ fn change(turn: &Transaction, me: &str, edit: Edit, place: Option<Place>) -> Res
             }
         }
     }
+}
+
+fn say(turn: &Transaction, me: &str, what: &str, text: &str) -> Result<Edited> {
+    let Some(thing) = Thing::called(what) else {
+        return Ok(wrong("A profile has no such thing."));
+    };
+    match thing.good(text) {
+        Ok(text) => fill(turn, me, thing.word, &text, None, thing.starts_shown())?,
+        Err(why) => return Ok(wrong(&why)),
+    }
+    Ok(Edited::Done)
+}
+
+fn take_off(turn: &Transaction, me: &str, what: &str) -> Result<usize> {
+    let clear = "DELETE FROM profile WHERE person = ?1 AND what = ?2";
+    Ok(turn.execute(clear, [me, what])?)
+}
+
+fn rename(turn: &Transaction, me: &str, group: String, to: &str) -> Result<Edited> {
+    let to = match good_group(to) {
+        Ok(to) => to,
+        Err(why) => return Ok(wrong(&why)),
+    };
+    let Some(id) = group_id(turn, me, &group)? else {
+        return Ok(Edited::NoGroup { group });
+    };
+    if group_id(turn, me, &to)?.is_some_and(|other| other != id) {
+        return Ok(wrong(&format!("You have a group called {to} already.")));
+    }
+    let rename = "UPDATE friend_groups SET name = ?2 WHERE id = ?1";
+    turn.execute(rename, [&id, &to])?;
+    Ok(Edited::Done)
 }
 
 /// Who sees it stays as it was, when it was there already.

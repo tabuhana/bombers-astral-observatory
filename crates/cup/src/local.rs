@@ -1,6 +1,7 @@
 //! How the commands talk to the `cup` that is on, without leaving this computer.
 
 use std::io::{Error, ErrorKind};
+use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,9 +14,9 @@ use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
-    Change, Changed, Decide, Decided, Direct, DirectWith, Do, Edit, Edited, Everyone, Found,
-    Friends, Heard, Look, LookUp, Match, Mine, News, Outbox, Page, Play, Space, Status, Theirs,
-    Told,
+    Call, CallHeard, Change, Changed, Decide, Decided, Direct, DirectWith, Do, Edit, Edited,
+    Everyone, Found, Friends, Heard, Look, LookUp, Match, Mine, News, Outbox, Page, Play, Space,
+    Status, Theirs, Told,
 };
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -25,6 +26,7 @@ use tokio::time::timeout;
 
 use crate::Home;
 use crate::astral::Astral;
+use crate::calls::Calls;
 use crate::programs::Programs;
 use crate::talks::Talks;
 
@@ -58,6 +60,8 @@ pub enum Ask {
     /// From here on every line in is a `Play` and every line out a `Heard`, until either
     /// side closes.
     Play,
+    /// The same with `Call` and `CallHeard`. Closing it leaves the call.
+    Calls,
     /// From here on every line out is a `News`, until either side closes.
     Watch,
     /// Puts a file on this computer on your profile.
@@ -153,11 +157,18 @@ async fn reach(home: &Home) -> Result<Option<Stream>> {
     }
 }
 
-/// A program that plays with others. It can say something while it waits to hear.
-pub struct Program {
+/// A program that talks with `cup` for as long as it's open. It can say something while
+/// it waits to hear.
+pub struct Talk<S, H> {
     says: tokio::sync::Mutex<Arc<Stream>>,
     hears: tokio::sync::Mutex<BufReader<Hears>>,
+    words: PhantomData<fn(S) -> H>,
 }
+
+/// One that plays with others.
+pub type Program = Talk<Play, Heard>;
+/// One that calls friends.
+pub type Phone = Talk<Call, CallHeard>;
 
 struct Hears(Arc<Stream>);
 
@@ -174,23 +185,37 @@ impl AsyncRead for Hears {
 impl Program {
     /// None when `cup` is off.
     pub async fn open(home: &Home) -> Result<Option<Self>> {
+        Self::begin(home, &Ask::Play).await
+    }
+}
+
+impl Phone {
+    /// None when `cup` is off.
+    pub async fn open(home: &Home) -> Result<Option<Self>> {
+        Self::begin(home, &Ask::Calls).await
+    }
+}
+
+impl<S: Serialize, H: DeserializeOwned> Talk<S, H> {
+    async fn begin(home: &Home, ask: &Ask) -> Result<Option<Self>> {
         let Some(talk) = reach(home).await? else {
             return Ok(None);
         };
-        say(&talk, &Ask::Play).await?;
+        say(&talk, ask).await?;
         let talk = Arc::new(talk);
         Ok(Some(Self {
             hears: BufReader::new(Hears(talk.clone())).into(),
             says: talk.into(),
+            words: PhantomData,
         }))
     }
 
-    pub async fn say(&self, play: &Play) -> Result<()> {
-        say(&*self.says.lock().await, play).await
+    pub async fn say(&self, what: &S) -> Result<()> {
+        say(&*self.says.lock().await, what).await
     }
 
     /// None when `cup` was turned off. Giving up halfway loses a line, so let it wait.
-    pub async fn hear(&self) -> Result<Option<Heard>> {
+    pub async fn hear(&self) -> Result<Option<H>> {
         let line = read(&mut *self.hears.lock().await).await?;
         Ok(line.map(|line| serde_json::from_str(&line)).transpose()?)
     }
@@ -261,6 +286,10 @@ pub async fn answer(
                 let programs = programs.clone();
                 tokio::spawn(async move { play(&talk, &early, &programs.talks).await });
             }
+            Some(Ask::Calls) => {
+                let programs = programs.clone();
+                tokio::spawn(async move { call(&talk, &early, &programs.calls).await });
+            }
             Some(Ask::Watch) => {
                 let programs = programs.clone();
                 tokio::spawn(async move {
@@ -312,23 +341,43 @@ pub async fn answer(
     }
 }
 
-/// Until the program closes, or takes nothing any more.
 async fn play(talk: &Stream, early: &[u8], talks: &Talks) {
     let (number, hears) = talks.open();
+    let said = |line: &str| match serde_json::from_str(line) {
+        Ok(play) => talks.asked(number, play),
+        Err(_) => talks.not_understood(number),
+    };
+    both_ways(talk, early, &hears, said).await;
+    talks.close(number);
+}
+
+async fn call(talk: &Stream, early: &[u8], calls: &Calls) {
+    let (number, hears) = calls.open();
+    let said = |line: &str| match serde_json::from_str(line) {
+        Ok(call) => calls.asked(number, call),
+        Err(_) => calls.not_understood(number),
+    };
+    both_ways(talk, early, &hears, said).await;
+    calls.close(number);
+}
+
+/// Until the program closes, or takes nothing any more.
+async fn both_ways<K: PartialEq>(
+    talk: &Stream,
+    early: &[u8],
+    hears: &Outbox<K>,
+    said: impl Fn(&str),
+) {
     let asks = async {
         let mut asks = BufReader::new(early.chain(talk));
         while let Ok(Some(line)) = read(&mut asks).await {
-            match serde_json::from_str(&line) {
-                Ok(play) => talks.asked(number, play),
-                Err(_) => talks.not_understood(number),
-            }
+            said(&line);
         }
     };
     tokio::select! {
         () = asks => {}
-        () = pass_on(talk, &hears) => {}
+        () = pass_on(talk, hears) => {}
     }
-    talks.close(number);
 }
 
 async fn pass_on<K: PartialEq>(talk: &Stream, waiting: &Outbox<K>) {

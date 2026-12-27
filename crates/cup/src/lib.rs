@@ -3,6 +3,7 @@
 mod admin;
 mod astral;
 mod browser;
+mod calls;
 mod device;
 mod direct;
 mod friends;
@@ -44,7 +45,7 @@ pub use get::{Get, Not, Reason, Told, get};
 pub use here::here;
 pub use home::Home;
 pub use keys::{Keys, SystemKeys};
-pub use local::{Answer, Ask, Program, Screen, ask};
+pub use local::{Answer, Ask, Phone, Program, Screen, ask};
 pub use profile::my_page;
 pub use save::Part;
 pub use stay::stay;

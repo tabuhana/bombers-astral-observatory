@@ -119,6 +119,7 @@ mod tests {
             words: words.map(str::to_string),
             picture: None,
             file: None,
+            call: None,
             edited: false,
             pinned: false,
             reply: None,
@@ -129,6 +130,7 @@ mod tests {
     fn chat(changed: u64) -> Chat {
         Chat {
             friend: "kafei".to_string(),
+            name: None,
             new: 0,
             read: None,
             seen: None,

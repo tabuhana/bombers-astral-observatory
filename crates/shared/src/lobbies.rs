@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Do, LookUp, Spot};
+use crate::{Call, CallSeat, Do, LookUp, Spot};
 
 /// The largest `Say`. A whole table of today's largest games fits.
 pub const LARGEST_SAID: usize = 64 * 1024;
@@ -334,6 +334,24 @@ pub enum ToAstral {
     Straight {
         friend: String,
         spot: Option<Spot>,
+    },
+    /// A program hears of calls until it closes. With its place, when the line dropped
+    /// while it was in one.
+    Calls {
+        talk: u32,
+        seat: Option<CallSeat>,
+    },
+    Call {
+        talk: u32,
+        call: Call,
+    },
+    /// It left the call while the line was gone.
+    LeaveCall {
+        seat: CallSeat,
+    },
+    /// The program closed, and so left any call.
+    CallsClosed {
+        talk: u32,
     },
 }
 

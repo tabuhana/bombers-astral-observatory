@@ -13,6 +13,8 @@ pub struct Thing {
 #[derive(Debug, PartialEq)]
 enum Kind {
     Picture,
+    /// A picture of their own, or a name like a `Choice`.
+    Banner,
     Words,
     Place,
     Zone,
@@ -53,7 +55,7 @@ pub const ROW: [&str; 5] = [
 /// In the order a profile shows them.
 pub const THINGS: [Thing; 27] = [
     thing(PICTURE, "Picture", Kind::Picture),
-    thing(BANNER, "Banner", Kind::Picture),
+    thing(BANNER, "Banner", Kind::Banner),
     thing(ABOUT, "About", Kind::Words),
     thing(LOCATION, "Location", Kind::Place),
     thing(TIMEZONE, "Time zone", Kind::Zone),
@@ -75,7 +77,7 @@ pub const THINGS: [Thing; 27] = [
     thing("decoration", "Decoration", Kind::Worn),
     thing("name-font", "Name font", Kind::Choice),
     thing("name-effect", "Name effect", Kind::Choice),
-    thing("name-color", "Name color", Kind::Colors(1)),
+    thing("name-color", "Name color", Kind::Colors(2)),
     thing("page-colors", "Page colors", Kind::Colors(2)),
     thing("page-effect", "Page effect", Kind::Choice),
     thing("frame", "Frame", Kind::Worn),
@@ -92,16 +94,12 @@ impl Thing {
 
     /// Whether all friends see it until someone says otherwise.
     pub fn starts_shown(&self) -> bool {
-        matches!(self.kind, Kind::Words | Kind::Picture) || self.is_look()
-    }
-
-    pub fn is_picture(&self) -> bool {
-        self.kind == Kind::Picture
+        matches!(self.kind, Kind::Words | Kind::Picture | Kind::Banner) || self.is_look()
     }
 
     /// Whether it can be a picture of their own.
     pub fn takes_picture(&self) -> bool {
-        matches!(self.kind, Kind::Picture | Kind::Worn)
+        matches!(self.kind, Kind::Picture | Kind::Banner | Kind::Worn)
     }
 
     /// Whether it only changes how the rest looks.
@@ -127,7 +125,7 @@ impl Thing {
             Kind::Account => short(text.trim_start_matches('@'), LONGEST_ACCOUNT),
             Kind::Line if text.contains('\n') => Err("That has to be one line.".to_string()),
             Kind::Line => short(text, LONGEST_LINE),
-            Kind::Choice | Kind::Worn => choice(text),
+            Kind::Choice | Kind::Worn | Kind::Banner => choice(text),
             Kind::Colors(most) => colors(text, most),
             Kind::Zone => zone(text),
             Kind::Birthday => birthday(text),
@@ -168,7 +166,6 @@ fn colors(typed: &str, most: usize) -> Result<String, String> {
     };
     match (1..=most).contains(&colors.len()) && colors.iter().all(good) {
         true => Ok(colors.join(" ")),
-        false if most == 1 => Err("A color looks like #7aa2f7.".to_string()),
         false => Err(format!("Up to {most} colors, like #7aa2f7 #bb9af7.")),
     }
 }
@@ -242,7 +239,10 @@ mod tests {
         assert_eq!(good("nameplate", " Clover-2 ").unwrap(), "clover-2");
         assert_eq!(good("name-color", "#7AA2F7").unwrap(), "#7aa2f7");
         let two = "#7aa2f7 #bb9af7";
-        assert_eq!(good("page-colors", two).unwrap(), two);
+        for word in ["page-colors", "name-color"] {
+            assert_eq!(good(word, two).unwrap(), two);
+        }
+        assert_eq!(good(BANNER, "tide").unwrap(), "tide");
         assert_eq!(good("page-colors", "#7aa2f7").unwrap(), "#7aa2f7");
         assert!(good("bubble", &"x".repeat(60)).is_ok());
         for (word, bad) in [
@@ -252,7 +252,6 @@ mod tests {
             ("name-effect", ""),
             ("page-effect", "2-stars"),
             ("name-font", "https://bad"),
-            ("name-color", two),
             ("name-color", "red"),
             ("name-color", "#7aa2f"),
             ("page-colors", "#7aa2f7 #bb9af7 #000000"),

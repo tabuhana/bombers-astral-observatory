@@ -29,6 +29,9 @@ pub struct Message {
     pub words: Option<String>,
     pub picture: Option<Picture>,
     pub file: Option<Attached>,
+    /// Astral writes this one, for whoever called. It has no words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<Called>,
     pub edited: bool,
     pub pinned: bool,
     pub reply: Option<Reply>,
@@ -45,6 +48,19 @@ pub struct Reply {
     pub picture: Option<Picture>,
     /// The name of the file in it.
     pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<Called>,
+}
+
+/// A call, once the two aren't in it together any more.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Called {
+    pub video: bool,
+    /// Only whoever said no hears this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refused: bool,
+    /// How many seconds they were. None when nobody picked up.
+    pub lasted: Option<u64>,
 }
 
 /// A picture in a message. What a version shows never changes.
@@ -76,6 +92,7 @@ impl Message {
             words: words.map(|words| words.chars().take(SHORT).collect()),
             picture: self.picture.clone(),
             file: self.file.as_ref().map(|file| file.name.clone()),
+            call: self.call.clone(),
         }
     }
 }
@@ -90,7 +107,10 @@ pub struct Reaction {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Chat {
     pub friend: String,
-    /// Messages of theirs since the last one you read.
+    /// Only when they aren't a friend any more. Then it can be read, and nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Messages of theirs since the last one you read. Of calls only those you missed.
     pub new: u32,
     /// How far you have read, and how far they have. None when that's nothing, or they
     /// are hidden and never read any before.
@@ -301,7 +321,8 @@ macro_rules! says_nothing {
 }
 
 says_nothing!(
-    Message, Reply, Picture, Attached, With, Reaction, Chat, Do, LookUp, Page, Told, Match, Unsent
+    Message, Reply, Picture, Attached, Called, With, Reaction, Chat, Do, LookUp, Page, Told, Match,
+    Unsent
 );
 
 #[cfg(test)]

@@ -4,12 +4,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use anyhow::Result;
 use shared::{Friends, FromAstral};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
 use crate::app::Astral;
 use crate::friends::friends_of;
+use crate::profile::Pages;
 use crate::room::{Out, text};
 
 const AFTER_TROUBLE: Duration = Duration::from_secs(1);
@@ -26,6 +28,8 @@ struct Watcher {
     /// The last list it was sent. The same one again would only say that something
     /// happened that it can't see.
     heard: Option<Friends>,
+    /// What every page looked like then.
+    pages: Option<Pages>,
 }
 
 /// Whose lists may be different now.
@@ -37,7 +41,11 @@ struct Changed {
 
 impl News {
     pub fn watch(&self, person: &str, out: Arc<Out>) {
-        let watcher = Watcher { out, heard: None };
+        let watcher = Watcher {
+            out,
+            heard: None,
+            pages: None,
+        };
         let mut watching = lock(&self.watching);
         watching
             .entry(person.to_string())
@@ -97,12 +105,20 @@ impl News {
         }
     }
 
-    fn send(&self, person: &str, friends: &Friends) {
+    fn send(&self, person: &str, friends: &Friends, pages: &Pages) {
         let mut watching = lock(&self.watching);
         for one in watching.get_mut(person).into_iter().flatten() {
             if one.heard.as_ref() != Some(friends) {
                 one.out.sure(text(&FromAstral::Friends(friends.clone())));
                 one.heard = Some(friends.clone());
+            }
+            let was = one.pages.replace(pages.clone()).unwrap_or_default();
+            for (of, page) in pages {
+                // A new friend's comes with the list.
+                if was.get(of).is_some_and(|was| was != page) {
+                    let of = of.clone();
+                    one.out.sure(text(&FromAstral::Profile { of }));
+                }
             }
         }
     }
@@ -130,8 +146,8 @@ pub async fn keep_news(astral: Arc<Astral>) {
             if !astral.news.watched(&person) {
                 continue;
             }
-            match friends_of(&astral, person.clone()).await {
-                Ok(friends) => astral.news.send(&person, &friends),
+            match seen_by(&astral, &person).await {
+                Ok((friends, pages)) => astral.news.send(&person, &friends, &pages),
                 Err(error) => {
                     trouble(&error).await;
                     astral.news.tell(&[&person]);
@@ -139,6 +155,13 @@ pub async fn keep_news(astral: Arc<Astral>) {
             }
         }
     }
+}
+
+/// The pages come first. One that is asked for after the list is never older than what
+/// is remembered here.
+async fn seen_by(astral: &Astral, person: &str) -> Result<(Friends, Pages)> {
+    let pages = astral.store.pages(person.to_string()).await?;
+    Ok((friends_of(astral, person.to_string()).await?, pages))
 }
 
 async fn trouble(error: &anyhow::Error) {

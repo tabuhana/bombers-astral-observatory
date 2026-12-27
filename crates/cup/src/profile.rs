@@ -144,7 +144,7 @@ fn their_page(theirs: &Theirs) -> String {
     let mut page = format!("{}\n", theirs.name);
     for said in in_order(&theirs.things, |said| said) {
         let line = match Thing::called(&said.what) {
-            Some(thing) if thing.is_picture() => {
+            Some(thing) if opens(said) => {
                 let (title, word) = (thing.title, thing.word);
                 format!("{title}: type cup view {} --{word}", theirs.name)
             }
@@ -170,6 +170,11 @@ fn in_order<T>(things: &[T], said: impl Fn(&T) -> &Said) -> Vec<&T> {
     things
 }
 
+/// Whether `cup view` can open it.
+fn opens(said: &Said) -> bool {
+    [PICTURE, BANNER].contains(&said.what.as_str()) && picture_type(&said.text).is_some()
+}
+
 fn line(said: &Said) -> String {
     let title = Thing::called(&said.what).map_or(said.what.as_str(), |thing| thing.title);
     format!("{title}: {}", inside(&shown_as(said)).trim_start())
@@ -185,7 +190,7 @@ fn inside(text: &str) -> String {
 
 fn shown_as(said: &Said) -> String {
     match said.what.as_str() {
-        PICTURE | BANNER => "added".to_string(),
+        _ if opens(said) => "added".to_string(),
         _ if Thing::called(&said.what).is_some_and(Thing::takes_picture)
             && picture_type(&said.text).is_some() =>
         {

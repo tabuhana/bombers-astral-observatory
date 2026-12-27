@@ -132,7 +132,11 @@ impl Lobbies {
             ToAstral::Friends
             | ToAstral::Do { .. }
             | ToAstral::LookUp { .. }
-            | ToAstral::Straight { .. } => {}
+            | ToAstral::Straight { .. }
+            | ToAstral::Calls { .. }
+            | ToAstral::Call { .. }
+            | ToAstral::LeaveCall { .. }
+            | ToAstral::CallsClosed { .. } => {}
         }
         Ok(())
     }

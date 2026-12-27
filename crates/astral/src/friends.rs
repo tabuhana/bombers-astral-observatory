@@ -11,6 +11,7 @@ use rusqlite::{
 use shared::{Change, Changed, Friends, Other, PICTURE, ROW, Status, friend_code};
 
 use crate::app::Astral;
+use crate::chats::chat_of;
 use crate::problem::Problem;
 use crate::profile::SHOWN;
 use crate::store::{Session, Store, now};
@@ -61,17 +62,20 @@ pub async fn change(
         Change::Remove { .. } | Change::Block { .. } | Change::Unblock { .. }
     );
     let (went, other) = astral.store.change(me.clone(), change).await?;
-    if let Some(other) = other {
+    if let Some((other, turned)) = other {
         astral.news.tell(&[&me, &other]);
         // It can change which lobbies they're asked to.
         if parts {
             astral.part(&me, &other).await;
+            astral.part_calls(&me, &other).await?;
             astral.lobbies.yours(&me).await?;
             astral.lobbies.yours(&other).await?;
         }
-        // A chat is only there while they're friends.
+        // Which chats there are changes with a friendship, and with their own blocks.
         astral.tell_chats(&me).await?;
-        astral.tell_chats(&other).await?;
+        if turned {
+            astral.tell_chats(&other).await?;
+        }
     }
     Ok(Json(went))
 }
@@ -148,8 +152,12 @@ impl Store {
     }
 
     /// Looks and changes in one step, so two people can't get in between each other.
-    /// Also says who the other one is.
-    async fn change(&self, me: String, change: Change) -> Result<(Changed, Option<String>)> {
+    /// Also says who the other one is, and whether a friendship began or ended.
+    async fn change(
+        &self,
+        me: String,
+        change: Change,
+    ) -> Result<(Changed, Option<(String, bool)>)> {
         self.with(move |db| {
             let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let other = match &change {
@@ -160,6 +168,8 @@ impl Store {
                 | Change::Block { id }
                 | Change::Unblock { id } => Some(id.clone()),
             };
+            let friends = |other: &String| are_friends(&turn, &me, other);
+            let were = other.as_ref().map(friends).transpose()?;
             let went = match change {
                 Change::Add { code } => add(&turn, &me, &code)?,
                 Change::Accept { id } => {
@@ -180,8 +190,9 @@ impl Store {
                     done(turn.execute(unblock, [&me, &id])? > 0)
                 }
             };
+            let are = other.as_ref().map(friends).transpose()?;
             turn.commit()?;
-            Ok((went, other))
+            Ok((went, other.map(|other| (other, were != are))))
         })
         .await
     }
@@ -225,7 +236,7 @@ fn add(turn: &Transaction, me: &str, code: &str) -> Result<Changed> {
 fn block(turn: &Transaction, me: &str, id: &str) -> Result<Changed> {
     let known = part(turn, me, id)?;
     let known = take_back(turn, me, id)? || known;
-    if !known && !asks(turn, id, me)? {
+    if !known && !asks(turn, id, me)? && chat_of(turn, me, id)?.is_none() {
         return Ok(done(blocks(turn, me, id)?));
     }
     turn.execute(

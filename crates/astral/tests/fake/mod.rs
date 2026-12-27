@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use astral::{
-    Astral, Discord, Places, Seal, Sites, Source, Store, keep_finding, keep_lobbies, keep_news,
-    keep_tidy, serve,
+    Astral, Discord, Places, Seal, Sites, Source, Store, keep_calls, keep_finding, keep_lobbies,
+    keep_news, keep_tidy, serve,
 };
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -131,6 +131,7 @@ impl Fake {
 
         runtime.spawn(keep_tidy(astral.clone()));
         runtime.spawn(keep_lobbies(astral.clone()));
+        runtime.spawn(keep_calls(astral.clone()));
         runtime.spawn(keep_news(astral.clone()));
         runtime.spawn(keep_finding(finds));
         let pages_of_bucket = buckets::pages(bucket.clone(), library.clone());

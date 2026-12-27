@@ -99,6 +99,21 @@ impl Watching {
         };
         timeout(Duration::from_secs(5), next).await.unwrap()
     }
+
+    /// Whose page changed.
+    async fn page(&mut self) -> String {
+        let next = async {
+            loop {
+                let Message::Text(said) = self.0.next().await.unwrap().unwrap() else {
+                    continue;
+                };
+                if let FromAstral::Profile { of } = serde_json::from_str(&said).unwrap() {
+                    return of;
+                }
+            }
+        };
+        timeout(Duration::from_secs(5), next).await.unwrap()
+    }
 }
 
 fn names(others: &[Other]) -> Vec<&str> {
@@ -585,4 +600,35 @@ async fn how_a_friend_made_their_row_look_is_in_the_list() {
     tokio::time::timeout(std::time::Duration::from_secs(10), hidden)
         .await
         .expect("it still shows");
+}
+
+#[tokio::test]
+async fn a_page_that_changed_is_told_only_to_who_sees_the_difference() {
+    let fake = Fake::start().await;
+    let (anju, kafei) = two_friends(&fake).await;
+    let (mut hers, mut his) = (anju.watches().await, kafei.watches().await);
+    his.next().await;
+    hers.next().await;
+    let fills = |what: &str, text: &str| {
+        let (what, text) = (what.to_string(), text.to_string());
+        anju.edits(Edit::Fill { what, text })
+    };
+    // He can't see the first, nor that there was one.
+    fills("birthday", "03-14").await;
+    assert_eq!(hers.page().await, anju.id);
+    fills("about", "Innkeeper").await;
+    assert_eq!(his.page().await, anju.id);
+    assert_eq!(hers.page().await, anju.id);
+    let what = "birthday".to_string();
+    let to = Shown {
+        everyone: true,
+        groups: Vec::new(),
+    };
+    anju.edits(Edit::Show { what, to }).await;
+    assert_eq!(his.page().await, anju.id);
+    // Nobody hears of the same page twice.
+    fills("about", "Innkeeper").await;
+    let (what, text) = ("about".to_string(), "Postman".to_string());
+    kafei.edits(Edit::Fill { what, text }).await;
+    assert_eq!(his.page().await, kafei.id);
 }

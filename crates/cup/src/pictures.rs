@@ -50,7 +50,9 @@ impl Cup {
         };
         let version = said.text;
         // It becomes the name of a file here.
-        picture_type(&version).context("Astral said something odd")?;
+        if picture_type(&version).is_none() {
+            bail!("{}'s {what} is one that comes with Bombers.", friend.name);
+        }
         let folder = self.empty_folder()?;
         let see = Ask::See {
             friend: friend.id,

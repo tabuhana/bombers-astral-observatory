@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::serve::ListenerExt;
 use bucket::Bucket;
@@ -17,6 +18,8 @@ use tokio::net::TcpListener;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::admin;
+use crate::call::CallWaits;
+use crate::calls::Calls;
 use crate::connect::connect;
 use crate::discord::Discord;
 use crate::friends;
@@ -64,6 +67,7 @@ pub struct Astral {
     pub(crate) news: News,
     pub(crate) messages: Messages,
     pub(crate) joined: Joined,
+    pub(crate) calls: Calls,
     /// The port of `keep_finding`, when there is one.
     pub(crate) finder: Option<u16>,
     pub(crate) pace: Pace,
@@ -74,12 +78,13 @@ pub struct Pace {
     pub ping: Duration,
     /// Silent for this long is gone.
     pub gone: Duration,
-    /// The same two for a line someone is in a lobby over.
+    /// The same two for a line someone is in a lobby or a call over.
     pub ping_playing: Duration,
     pub gone_playing: Duration,
-    /// How often the clock of the lobbies moves on.
+    /// How often the clock of the lobbies and the calls moves on.
     pub tick: Duration,
     pub waits: Waits,
+    pub calls: CallWaits,
     /// How long the library's list is taken for the newest.
     pub list: Duration,
     /// How often being on counts as using the key.
@@ -101,6 +106,7 @@ impl Default for Pace {
                 seat: 2 * 60,
                 invite: 60 * 60,
             },
+            calls: CallWaits { ring: 30, back: 30 },
             list: Duration::from_secs(60),
             using: Duration::from_secs(24 * 60 * 60),
             change: Duration::from_millis(500),
@@ -119,6 +125,7 @@ impl Astral {
             news: News::default(),
             messages: Messages::new(None),
             joined: Joined::default(),
+            calls: Calls::new(pace.calls),
             finder: None,
             store,
             discord,
@@ -155,6 +162,7 @@ impl Astral {
     pub fn with_pace(self, pace: Pace) -> Self {
         let lobbies = Lobbies::new(self.store.clone(), pace.waits);
         Self {
+            calls: Calls::new(pace.calls),
             pace,
             lobbies,
             ..self
@@ -216,9 +224,21 @@ fn routes(astral: Arc<Astral>) -> Router {
                 )
                 .layer(within(LONGEST_FILE)),
         )
+        .layer(from_fn(to_the_end))
         .layer(DefaultBodyLimit::max(BIGGEST))
         .layer(from_fn_with_state(astral.clone(), limit))
         .with_state(astral)
+}
+
+/// Whoever asked can be gone halfway, and others may still have to be told.
+async fn to_the_end(request: Request, next: Next) -> Response {
+    match tokio::spawn(next.run(request)).await {
+        Ok(answer) => answer,
+        Err(broke) => {
+            eprintln!("request: {broke}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 fn within(longest: Duration) -> TimeoutLayer {
@@ -228,4 +248,38 @@ fn within(longest: Duration) -> TimeoutLayer {
 async fn health(State(astral): State<Arc<Astral>>) -> Result<&'static str, Problem> {
     astral.store.check().await?;
     Ok("ok")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+    use tokio::sync::mpsc;
+    use tokio::time::timeout;
+
+    #[tokio::test]
+    async fn what_was_asked_is_done_though_whoever_asked_is_gone() {
+        let (says, mut said) = mpsc::unbounded_channel();
+        let work = async move || {
+            says.send("begun").unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            says.send("done").unwrap();
+        };
+        let app = Router::new()
+            .route("/", get(work))
+            .layer(from_fn(to_the_end));
+        let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut asks = TcpStream::connect(door.local_addr().unwrap())
+            .await
+            .unwrap();
+        let serving = tokio::spawn(async move { axum::serve(door, app).await });
+        let ask = b"GET / HTTP/1.1\r\nhost: astral\r\n\r\n";
+        asks.write_all(ask).await.unwrap();
+        assert_eq!(said.recv().await, Some("begun"));
+        drop(asks);
+        let done = timeout(Duration::from_secs(5), said.recv()).await;
+        assert_eq!(done.unwrap(), Some("done"));
+        serving.abort();
+    }
 }

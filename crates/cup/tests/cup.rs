@@ -1017,8 +1017,11 @@ async fn a_screen_hears_of_friends_and_of_the_line() {
     assert_eq!(list(&mut screen).await.online[0].name, "Anju");
     let mut second = open().await;
     assert_eq!(shows(&mut second).await, line(true));
-    assert_eq!(list(&mut second).await.online[0].name, "Anju");
+    let of = list(&mut second).await.online[0].id.clone();
     drop(second);
+    let about = Thing::called("about").unwrap();
+    anju.cup.fill(about, "Innkeeper").await.unwrap();
+    assert_eq!(shows(&mut screen).await, Some(News::Profile { of }));
 
     cable.is(Is::Cut);
     assert_eq!(shows(&mut screen).await, line(false));
