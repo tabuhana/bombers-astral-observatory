@@ -116,6 +116,7 @@ pub async fn stay(home: &Home) -> Result<()> {
         () = programs.screens.upload(&astral) => None,
     };
     programs.directs.off().await;
+    home.take_sign();
     // Off is only said once `cup on` would work again.
     drop(lock);
     if let Some(off) = off {
@@ -125,7 +126,12 @@ pub async fn stay(home: &Home) -> Result<()> {
 }
 
 async fn begin(home: &Home, key: &str) -> Result<(Listener, Option<Line>)> {
-    Ok((local::open(home)?, Line::open(&home.astral, key).await?))
+    let door = local::open(home)?;
+    let line = Line::open(&home.astral, key).await?;
+    if line.is_some() {
+        home.put_sign()?;
+    }
+    Ok((door, line))
 }
 
 fn report(began: &Began) -> Result<()> {

@@ -1,5 +1,6 @@
-use std::fs::{DirBuilder, File, TryLockError};
+use std::fs::{self, DirBuilder, File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, bail};
 use url::{Host, Url};
@@ -7,6 +8,8 @@ use url::{Host, Url};
 const ASTRAL: &str = "https://astral.hanascript.com";
 pub const FOLDER: &str = "CUP_HOME";
 pub const ADDRESS: &str = "CUP_ASTRAL";
+
+const SIGN: &str = "cup.on";
 
 /// Where `cup` keeps its things, and which Astral it talks to.
 pub struct Home {
@@ -34,6 +37,18 @@ impl Home {
         }
         make(&folder).with_context(|| format!("could not make {}", folder.display()))?;
         Ok(Self { folder, astral })
+    }
+
+    /// Written anew each time `cup` goes on, so a program that watches the folder needn't
+    /// keep trying. One that stopped without a word leaves it lying there.
+    pub fn put_sign(&self) -> Result<()> {
+        let now = UNIX_EPOCH.elapsed()?.as_secs();
+        fs::write(self.folder.join(SIGN), format!("{now}\n"))
+            .context("cup couldn't say that it's on")
+    }
+
+    pub fn take_sign(&self) {
+        let _ = fs::remove_file(self.folder.join(SIGN));
     }
 
     /// Held by the one `cup` that is on. None when another has it.

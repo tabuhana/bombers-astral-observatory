@@ -4,6 +4,7 @@ mod computer;
 #[path = "../../astral/tests/fake/mod.rs"]
 mod fake;
 
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::Ordering;
@@ -33,8 +34,17 @@ async fn on_and_off() {
 
     assert_eq!(computer.on().await, NEW);
     assert_eq!(computer.on().await, "You're already connected, Anju.");
+    let sign = computer.cup.home.folder.join("cup.on");
+    assert!(
+        fs::read_to_string(&sign)
+            .unwrap()
+            .trim()
+            .parse::<u64>()
+            .is_ok()
+    );
     let bye = "You're disconnected. Goodbye, Anju!";
     assert_eq!(computer.off().await, bye);
+    assert!(!sign.exists());
     assert_eq!(computer.is().await, None);
 
     assert_eq!(computer.on().await, BACK);
@@ -424,6 +434,7 @@ async fn without_astral_it_is_not_on() {
     let told = computer.cup.on().await.unwrap_err().to_string();
     assert!(told.contains("Astral can't be reached"), "{told}");
     assert_eq!(computer.is().await, None);
+    assert!(!computer.cup.home.folder.join("cup.on").exists());
 }
 
 async fn heard<T>(program: &Program, wanted: impl Fn(Heard) -> Option<T>) -> T {
