@@ -4,6 +4,7 @@
 mod manifest;
 mod pack;
 mod seal;
+mod spare;
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -17,6 +18,7 @@ use shared::{FILES, LARGEST_LIST, LIST, List, Sealed, Version, good_thing, good_
 pub use crate::manifest::{New, Typed};
 use crate::pack::{Packed, pack};
 pub use crate::seal::Seal;
+pub use crate::spare::go_over;
 
 const LOG: &str = "log.json";
 
@@ -230,11 +232,7 @@ impl Library {
         what: &[(String, String)],
     ) -> Result<()> {
         list.number += 1;
-        let list = self.seal.seal(serde_json::to_string(&list)?);
-        let list = serde_json::to_vec(&list)?;
-        if list.len() > LARGEST_LIST {
-            bail!("The library's list would be too big for cup. Nothing was changed.");
-        }
+        let list = self.sealed(&list)?;
         // Written down first: one line too many is better than one that's missing.
         let mut log = self.log().await?;
         let when = Timestamp::now();
@@ -249,12 +247,41 @@ impl Library {
         self.bucket.put(LIST, list).await
     }
 
+    fn sealed(&self, list: &List) -> Result<Vec<u8>> {
+        let list = self.seal.seal(serde_json::to_string(list)?);
+        let list = serde_json::to_vec(&list)?;
+        if list.len() > LARGEST_LIST {
+            bail!("The library's list would be too big for cup. Nothing was changed.");
+        }
+        Ok(list)
+    }
+
     async fn read<T: for<'a> Deserialize<'a>>(&self, file: &str) -> Result<Option<T>> {
         let Some(found) = self.bucket.get(file).await? else {
             return Ok(None);
         };
         Ok(Some(serde_json::from_slice(&found.bytes().await?)?))
     }
+}
+
+/// What's in it, a line for each version.
+pub fn lines(list: &List) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (thing, versions) in &list.things {
+        for one in versions.iter().rev() {
+            let back = match (one.gone, one.back) {
+                (true, _) => ", deleted",
+                (_, true) => ", taken back",
+                _ => "",
+            };
+            let (version, size) = (&one.version, bytes(one.size));
+            lines.push(format!(
+                "{thing} {version}  {size}, from Bombers {}{back}",
+                one.bombers
+            ));
+        }
+    }
+    lines
 }
 
 fn newest<'a>(list: &'a List, thing: &str) -> Option<&'a str> {

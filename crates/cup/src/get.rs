@@ -10,7 +10,9 @@ use reqwest::header::RANGE;
 use reqwest::{Client, Response, StatusCode};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use shared::{LARGEST_LIST, LIBRARY, List, Missing, Need, Sealed, Version, good_thing};
+use shared::{
+    LARGEST_LIST, LIBRARY, LibraryKeys, List, Missing, Need, Opened, Sealed, Version, good_thing,
+};
 use tokio::io::AsyncWriteExt;
 use tokio::task::spawn_blocking;
 use tokio::time::{sleep, timeout};
@@ -91,8 +93,8 @@ type Tell<'a> = &'a (dyn Fn(Told) + Sync);
 
 /// Says each line as it happens. False when it didn't work, and then the last line was
 /// `Told::Not`.
-pub async fn get(home: &Home, key: &str, asked: &Get, tell: Tell<'_>) -> bool {
-    match fetch(home, key, asked, tell).await {
+pub async fn get(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -> bool {
+    match fetch(home, keys, asked, tell).await {
         Ok(()) => true,
         Err(not) => {
             tell(Told::Not(not));
@@ -101,7 +103,7 @@ pub async fn get(home: &Home, key: &str, asked: &Get, tell: Tell<'_>) -> bool {
     }
 }
 
-async fn fetch(home: &Home, key: &str, asked: &Get, tell: Tell<'_>) -> Result<(), Not> {
+async fn fetch(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -> Result<(), Not> {
     let thing = &asked.thing;
     let not_there = || {
         no(
@@ -119,7 +121,7 @@ async fn fetch(home: &Home, key: &str, asked: &Get, tell: Tell<'_>) -> Result<()
         .build()?;
     let library = Library { home, http, into };
 
-    let (list, old) = library.list(key).await?;
+    let (list, old) = library.list(keys).await?;
     let picks = list.picks(thing, asked.bombers).map_err(|why| match why {
         Missing::NotThere => not_there(),
         Missing::NewerBombers => no(
@@ -198,17 +200,17 @@ struct Library<'a> {
 
 impl Library<'_> {
     /// With why it isn't surely the newest, when that's so.
-    async fn list(&self, key: &str) -> Result<(List, Option<Not>), Not> {
+    async fn list(&self, keys: &LibraryKeys) -> Result<(List, Option<Not>), Not> {
         let seen = self.home.folder.join(SEEN);
         let last = fs::read_to_string(&seen).ok();
-        let last = last.and_then(|text| open(&text, key));
+        let last = last.and_then(|text| open(&text, keys));
         let fetched = match last {
             Some(_) => timeout(NEWER_LIST, self.fetch_list()).await,
             None => Ok(self.fetch_list().await),
         };
         let fetched = match fetched.unwrap_or_else(|_| Err(unreachable())) {
-            Ok(text) => match open(&text, key) {
-                Some(list) => Ok((text, list)),
+            Ok(text) => match open(&text, keys) {
+                Some(opened) => Ok((text, opened)),
                 None => Err(no(
                     Reason::Broken,
                     "The library's list isn't what it should be.",
@@ -218,18 +220,18 @@ impl Library<'_> {
         };
         match (fetched, last) {
             // An older list than the last one is somebody's trick, or a bucket put back.
-            (Ok((_, list)), Some(last)) if list.number < last.number => {
+            (Ok((_, opened)), Some(last)) if opened.older_than(&last) => {
                 let why = no(
                     Reason::Broken,
                     "The library gave an older list than before.",
                 );
-                Ok((last, Some(why)))
+                Ok((last.list, Some(why)))
             }
-            (Ok((text, list)), _) => {
+            (Ok((text, opened)), _) => {
                 replace(&seen, &text)?;
-                Ok((list, None))
+                Ok((opened.list, None))
             }
-            (Err(why), Some(last)) => Ok((last, Some(why))),
+            (Err(why), Some(last)) => Ok((last.list, Some(why))),
             (Err(why), None) => Err(why),
         }
     }
@@ -435,8 +437,9 @@ impl<'a> Progress<'a> {
     }
 }
 
-fn open(text: &str, key: &str) -> Option<List> {
-    serde_json::from_str::<Sealed>(text).ok()?.open(key)
+fn open(text: &str, keys: &LibraryKeys) -> Option<Opened> {
+    let sealed: Sealed = serde_json::from_str(text).ok()?;
+    sealed.open_with(keys)
 }
 
 /// Whole or not at all, also when two `cup get` do it at once.

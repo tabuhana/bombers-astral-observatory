@@ -8,9 +8,9 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use bucket::Bucket;
 use keyring::{Entry, Error};
-use library::{Library, Seal};
+use library::{Library, Seal, go_over};
 use serde::{Deserialize, Serialize};
-use shared::{LIST, new_secret};
+use shared::{LIST, LibraryKeys, new_secret};
 use url::Url;
 
 use crate::hidden::hidden;
@@ -35,15 +35,19 @@ impl Way {
 
 pub fn library() -> Result<Library> {
     let seal = seal()?;
+    Ok(Library {
+        bucket: bucket()?,
+        seal,
+    })
+}
+
+fn bucket() -> Result<Bucket> {
     let way = load(BUCKET)?;
     let way = way.context("This PC can't reach the library's bucket. Type: library bucket")?;
     let way: Way = serde_json::from_str(&way)
         .ok()
         .context("the bucket's key can't be read")?;
-    Ok(Library {
-        bucket: way.open()?,
-        seal,
-    })
+    way.open()
 }
 
 fn seal() -> Result<Seal> {
@@ -60,6 +64,39 @@ pub fn public_half() -> Result<String> {
 /// Makes the key, and writes the one copy there is of it.
 pub fn make_key(copy: &Path) -> Result<String> {
     no_key_yet()?;
+    let secret = write_new(copy)?;
+    save(SEAL, &secret)?;
+    said(&Seal::new(&secret)?)
+}
+
+/// Makes the spare. What it writes is all there is of it.
+pub fn make_spare(copy: &Path) -> Result<String> {
+    let public = Seal::new(&write_new(copy)?)?.public();
+    Ok(format!(
+        "The spare is in {}, and nowhere else. Keep it away from this PC. The half that goes \
+         into cup, and is no secret:\n{public}",
+        copy.display()
+    ))
+}
+
+/// From then on the spare is this PC's key.
+pub async fn use_spare(copy: &Path, for_good: bool) -> Result<String> {
+    let secret = fs::read_to_string(copy).context("The spare can't be read.")?;
+    let keys = LibraryKeys::built_in();
+    let say = |line: &str| println!("{line}");
+    let went = go_over(bucket()?, &keys, Seal::new(&secret)?, for_good, say).await?;
+    if !went {
+        return Ok("Nothing was changed. Take back what shouldn't be there first.".to_string());
+    }
+    save(SEAL, secret.trim())?;
+    Ok(
+        "Everything is sealed with the spare now, and it's this PC's key. The next Bombers \
+        needs a new spare."
+            .to_string(),
+    )
+}
+
+fn write_new(copy: &Path) -> Result<String> {
     let secret = new_secret()?;
     let mut file = OpenOptions::new().write(true).create_new(true).open(copy);
     let file = file
@@ -67,8 +104,7 @@ pub fn make_key(copy: &Path) -> Result<String> {
         .map_err(|error| anyhow::anyhow!("The copy can't be written: {error}. No key was made."))?;
     file.write_all(secret.as_bytes())?;
     file.sync_all()?;
-    save(SEAL, &secret)?;
-    said(&Seal::new(&secret)?)
+    Ok(secret)
 }
 
 /// Takes the key from its copy, on a new PC.

@@ -16,6 +16,9 @@ pub const FILES: &str = "files";
 /// The public half of the key, and no secret. With another one here, nobody's Bombers
 /// takes anything from the library until it has a newer `cup`.
 pub const LIBRARY_KEY: &str = "MKv6KTHZEfYTjz33Xzx1HluoJcHhcuY3XKYinNGQzqE";
+/// The same of the spare, which is on no PC: only the user has it, for when the one above is
+/// lost or somebody else has it. None until they made it.
+pub const SPARE_KEY: Option<&str> = None;
 /// How big the list can be.
 pub const LARGEST_LIST: usize = 4 * 1024 * 1024;
 
@@ -34,6 +37,42 @@ impl Sealed {
         let key = UnparsedPublicKey::new(&ED25519, key);
         key.verify(self.list.as_bytes(), &seal).ok()?;
         serde_json::from_str(&self.list).ok()
+    }
+
+    pub fn open_with(&self, keys: &LibraryKeys) -> Option<Opened> {
+        let spare = keys.spare.as_deref().and_then(|spare| self.open(spare));
+        let by_spare = spare.is_some();
+        let list = spare.or_else(|| self.open(&keys.key))?;
+        Some(Opened { by_spare, list })
+    }
+}
+
+/// The public halves of the two keys.
+#[derive(Debug, Clone)]
+pub struct LibraryKeys {
+    pub key: String,
+    pub spare: Option<String>,
+}
+
+impl LibraryKeys {
+    pub fn built_in() -> Self {
+        Self {
+            key: LIBRARY_KEY.to_string(),
+            spare: SPARE_KEY.map(str::to_string),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Opened {
+    pub by_spare: bool,
+    pub list: List,
+}
+
+impl Opened {
+    /// The spare comes before any number: whoever has the other key can seal any number.
+    pub fn older_than(&self, other: &Self) -> bool {
+        (self.by_spare, self.list.number) < (other.by_spare, other.list.number)
     }
 }
 

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use library::{Did, New, Typed, bytes, look};
+use library::{Did, New, Typed, lines, look};
 
 #[derive(Parser)]
 #[command(
@@ -80,6 +80,20 @@ enum Command {
         #[arg(long, requires = "copy")]
         take: bool,
     },
+    /// Make the spare key, straight onto a USB stick. This PC keeps nothing of it
+    ///
+    /// For the user only. It's for when this PC's key is lost or somebody else has it.
+    Spare {
+        /// Where it goes, like a file on a USB stick
+        copy: PathBuf,
+        /// Seal everything with it from now on. Only shows what's in the library, without
+        /// --for-good
+        #[arg(long = "use")]
+        go_over: bool,
+        /// Really go over to it. No Bombers takes the key before it again
+        #[arg(long, requires = "go_over")]
+        for_good: bool,
+    },
     /// Let this PC write to the library's bucket. Asks for its key
     Bucket,
 }
@@ -146,27 +160,19 @@ async fn run(command: Command) -> Result<String> {
             copy: Some(copy),
             take: true,
         } => kept::take_key(&copy),
+        Command::Spare {
+            copy,
+            go_over: false,
+            ..
+        } => kept::make_spare(&copy),
+        Command::Spare { copy, for_good, .. } => kept::use_spare(&copy, for_good).await,
         Command::Bucket => kept::take_bucket().await,
     }
 }
 
 async fn list() -> Result<String> {
     let list = kept::library()?.list().await?;
-    let mut lines = Vec::new();
-    for (thing, versions) in &list.things {
-        for one in versions.iter().rev() {
-            let back = match (one.gone, one.back) {
-                (true, _) => ", deleted",
-                (_, true) => ", taken back",
-                _ => "",
-            };
-            let (version, size) = (&one.version, bytes(one.size));
-            lines.push(format!(
-                "{thing} {version}  {size}, from Bombers {}{back}",
-                one.bombers
-            ));
-        }
-    }
+    let lines = lines(&list);
     Ok(match lines.is_empty() {
         true => "The library is empty.".to_string(),
         false => lines.join("\n"),

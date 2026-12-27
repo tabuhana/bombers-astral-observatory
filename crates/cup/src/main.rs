@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, Subcommand};
 use cup::{Act, Cup, Get, Home, SystemKeys, get, here, my_page, page, stay};
-use shared::{BANNER, LIBRARY_KEY, PICTURE, Status, THINGS, Thing};
+use shared::{BANNER, LibraryKeys, PICTURE, Status, THINGS, Thing};
 use tokio::io::{BufReader, stdin};
 
 #[derive(Parser)]
@@ -176,7 +176,7 @@ async fn main() -> ExitCode {
 async fn fetch(asked: &Get) -> Result<bool> {
     let home = Home::find()?;
     let tell = |told| print(serde_json::to_string(&told).expect("only words and numbers"));
-    Ok(get(&home, &library_key(), asked, &tell).await)
+    Ok(get(&home, &library_keys(), asked, &tell).await)
 }
 
 fn print(line: String) {
@@ -186,13 +186,19 @@ fn print(line: String) {
     }
 }
 
-/// Only a `cup` made for trying things takes another key than the one built in.
-fn library_key() -> String {
-    let tried = match cfg!(debug_assertions) {
-        true => std::env::var("CUP_LIBRARY_KEY").ok(),
+/// Only a `cup` made for trying things takes other keys than the ones built in.
+fn library_keys() -> LibraryKeys {
+    let tried = |name| match cfg!(debug_assertions) {
+        true => std::env::var(name).ok(),
         false => None,
     };
-    tried.unwrap_or_else(|| LIBRARY_KEY.to_string())
+    match tried("CUP_LIBRARY_KEY") {
+        Some(key) => LibraryKeys {
+            key,
+            spare: tried("CUP_LIBRARY_SPARE"),
+        },
+        None => LibraryKeys::built_in(),
+    }
 }
 
 async fn run(command: Command) -> Result<()> {

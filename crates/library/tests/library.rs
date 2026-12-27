@@ -12,8 +12,8 @@ use std::time::Duration;
 use astral::Pace;
 use cup::{Get, Home, Not, Reason, Told, get};
 use fake::{Fake, reach};
-use library::{Did, Library, New, Seal};
-use shared::{FILES, LIST, Need, Sealed, new_secret};
+use library::{Did, Library, New, Seal, go_over};
+use shared::{FILES, LIST, LibraryKeys, List, Need, Sealed, new_secret};
 use tempfile::TempDir;
 
 const LEAD: &str = "Games Lead";
@@ -65,19 +65,22 @@ async fn put(
     library.add(new, LEAD, |_| {}).await
 }
 
-/// Someone's PC, which knows only the half of the key that's in `cup`.
+/// Someone's PC, which knows only the halves of the keys that are in `cup`.
 struct Computer {
     folder: TempDir,
     home: Home,
-    key: String,
+    keys: LibraryKeys,
 }
 
 impl Computer {
     fn new(fake: &Fake, library: &Library) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let home = Home::new(folder.path().join("cup"), &fake.url("")).unwrap();
-        let key = library.seal.public();
-        Self { folder, home, key }
+        let keys = LibraryKeys {
+            key: library.seal.public(),
+            spare: None,
+        };
+        Self { folder, home, keys }
     }
 
     fn shelf(&self) -> PathBuf {
@@ -100,7 +103,7 @@ impl Computer {
             check,
         };
         let tell = |line| told.lock().unwrap().push(line);
-        let worked = get(&self.home, &self.key, &asked, &tell).await;
+        let worked = get(&self.home, &self.keys, &asked, &tell).await;
         let told = told.into_inner().unwrap();
         assert_eq!(worked, !matches!(told.last(), Some(Told::Not(_))));
         told
@@ -334,6 +337,67 @@ async fn nothing_that_was_changed_on_the_way_gets_in() {
     spoil(&fake, LIST, |bytes| *bytes = list);
     let still = here(&computer.gets("fuse").await);
     assert_eq!(still, [is("fuse", "7.0.0", "new", false)]);
+}
+
+#[tokio::test]
+async fn once_the_spare_was_used_the_other_key_is_worth_nothing() {
+    let (fake, mut library) = start().await;
+    put(&library, ("fuse", "6.0.0"), "fuse", 1, &[])
+        .await
+        .unwrap();
+    let list = || fake.library.files.lock().unwrap()[LIST].clone();
+    let secret = new_secret().unwrap();
+    let spare = || Seal::new(&secret).unwrap();
+    let computer = || {
+        let mut computer = Computer::new(&fake, &library);
+        computer.keys.spare = Some(spare().public());
+        computer
+    };
+    let (here_before, new, later) = (computer(), computer(), computer());
+    here_before.gets("fuse").await;
+
+    let use_it = |seal: Seal, for_good| {
+        let bucket = reach(&fake.shelf);
+        let keys = here_before.keys.clone();
+        async move { go_over(bucket, &keys, seal, for_good, |_| {}).await }
+    };
+    let before = list();
+    let stranger = Seal::new(&new_secret().unwrap()).unwrap();
+    assert!(use_it(stranger, true).await.is_err());
+    assert!(!use_it(spare(), false).await.unwrap());
+    assert_eq!(list(), before);
+
+    // Whoever has the first key sealed something of their own, with the highest number.
+    let sealed: Sealed = serde_json::from_slice(&before).unwrap();
+    let theirs = List {
+        number: u64::MAX,
+        ..sealed.open(&here_before.keys.key).unwrap()
+    };
+    let theirs = library.seal.seal(serde_json::to_string(&theirs).unwrap());
+    let theirs = serde_json::to_vec(&theirs).unwrap();
+    spoil(&fake, LIST, |bytes| *bytes = theirs.clone());
+    new.gets("fuse").await;
+
+    assert!(use_it(spare(), true).await.unwrap());
+    let sealed = list();
+    assert!(use_it(spare(), true).await.unwrap(), "not twice");
+    assert_eq!(list(), sealed);
+    let old = put(&library, ("fuse", "7.0.0"), "old key", 1, &[]).await;
+    assert!(old.is_err());
+    library.seal = spare();
+    put(&library, ("fuse", "7.0.0"), "new", 1, &[])
+        .await
+        .unwrap();
+    for one in [&here_before, &new, &later] {
+        let told = here(&one.gets("fuse").await);
+        assert_eq!(told, [is("fuse", "7.0.0", "new", true)]);
+    }
+
+    spoil(&fake, LIST, |bytes| *bytes = theirs);
+    for one in [&here_before, &new, &later] {
+        let told = here(&one.gets("fuse").await);
+        assert_eq!(told, [is("fuse", "7.0.0", "new", false)]);
+    }
 }
 
 #[tokio::test]
