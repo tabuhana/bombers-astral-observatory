@@ -106,7 +106,7 @@ impl Computer {
         self.says(&ToAstral::Straight { friend, spot }).await;
         loop {
             if let FromAstral::Straight { friend, now } = self.next().await {
-                assert_eq!((friend.as_str(), now), ("nobody", Straight::Gone));
+                assert_eq!((friend.as_str(), now), ("nobody", Straight::No));
                 return;
             }
         }
@@ -158,7 +158,7 @@ async fn two_friends_hear_where_the_other_is_once_both_joined() {
 
     // On another of his computers: the first one is out of it.
     his_other.joins(&anju, &spot("other", 50004)).await;
-    his.hears(&anju, Straight::Gone).await;
+    his.hears(&anju, Straight::Elsewhere).await;
     his_other
         .hears(&anju, Straight::Meet(spot("anju", 50003)))
         .await;
@@ -186,9 +186,9 @@ async fn it_ends_with_the_line_and_with_the_friendship() {
 
     // Not friends yet, and nothing gives away that he's here.
     his.joins(&anju, &spot("kafei", 50002)).await;
-    his.hears(&anju, Straight::Gone).await;
+    his.hears(&anju, Straight::No).await;
     hers.joins(&kafei, &spot("anju", 50001)).await;
-    hers.hears(&kafei, Straight::Gone).await;
+    hers.hears(&kafei, Straight::No).await;
 
     anju.befriends(&fake, &kafei).await;
     // A place that everybody listens at.
@@ -197,7 +197,7 @@ async fn it_ends_with_the_line_and_with_the_friendship() {
         ..spot("anju", 0)
     };
     hers.joins(&kafei, &everybody).await;
-    hers.hears(&kafei, Straight::Gone).await;
+    hers.hears(&kafei, Straight::No).await;
 
     hers.joins(&kafei, &spot("anju", 50001)).await;
     hers.hears_nothing().await;
@@ -213,8 +213,8 @@ async fn it_ends_with_the_line_and_with_the_friendship() {
         .await;
     let id = kafei.id.clone();
     anju.changes(&fake, Change::Remove { id }).await;
-    his.hears(&anju, Straight::Gone).await;
-    hers.hears(&kafei, Straight::Gone).await;
+    his.hears(&anju, Straight::No).await;
+    hers.hears(&kafei, Straight::No).await;
 }
 
 #[tokio::test]

@@ -13,8 +13,9 @@ use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
-    Change, Changed, Decide, Decided, Do, Edit, Edited, Everyone, Found, Friends, Heard, Look,
-    LookUp, Match, Mine, News, Outbox, Page, Play, Space, Status, Theirs, Told,
+    Change, Changed, Decide, Decided, Direct, DirectWith, Do, Edit, Edited, Everyone, Found,
+    Friends, Heard, Look, LookUp, Match, Mine, News, Outbox, Page, Play, Space, Status, Theirs,
+    Told,
 };
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -53,6 +54,7 @@ pub enum Ask {
     Decide(Decide),
     Chat(Do),
     ReadChat(LookUp),
+    Direct(Direct),
     /// From here on every line in is a `Play` and every line out a `Heard`, until either
     /// side closes.
     Play,
@@ -126,6 +128,8 @@ pub enum Answer {
     Chatted(Option<String>),
     Page(Page),
     Matches(Vec<Match>),
+    /// Everyone there or waited for, after it.
+    Direct(Vec<DirectWith>),
     Trouble(String),
 }
 
@@ -286,6 +290,13 @@ pub async fn answer(
                     let answer = Answer::from(programs.screens.look_up(what).await);
                     let _ = say(&talk, &answer).await;
                 });
+            }
+            Some(Ask::Direct(what)) => {
+                let answer = match programs.directs.does(what) {
+                    Ok(with) => Answer::Direct(with),
+                    Err(why) => Answer::Trouble(why),
+                };
+                let _ = say(&talk, &answer).await;
             }
             // Astral can take a while, and nobody else should wait for that.
             Some(ask) => {

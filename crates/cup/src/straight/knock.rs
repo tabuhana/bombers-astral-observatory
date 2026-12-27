@@ -8,8 +8,8 @@ use anyhow::{Context, Result};
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use quinn::{
-    ClientConfig, Connecting, Connection, Endpoint, EndpointConfig, IdleTimeout, Incoming,
-    ServerConfig, TokioRuntime, TransportConfig,
+    ClientConfig, Connecting, Connection, ConnectionError, Endpoint, EndpointConfig, IdleTimeout,
+    Incoming, ServerConfig, TokioRuntime, TransportConfig, VarInt,
 };
 use shared::Spot;
 use tokio::time::timeout;
@@ -33,23 +33,52 @@ pub struct Way {
     endpoint: Endpoint,
 }
 
+/// Why a way isn't there any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// Somebody closed it.
+    Left,
+    /// It broke, and may come back.
+    Lost,
+}
+
 impl Way {
     /// Returns once the friend's side knows it too, or can't be told.
-    pub async fn leave(self) {
-        self.connection.close(0_u8.into(), b"");
+    pub async fn close(&self, why: Ended) {
+        self.connection.close(why.code(), b"");
         self.endpoint.wait_idle().await;
     }
 
     /// Returns when it's gone.
-    pub async fn gone(&self) {
-        self.connection.closed().await;
+    pub async fn gone(&self) -> Ended {
+        match self.connection.closed().await {
+            ConnectionError::ApplicationClosed(told) if told.error_code == Ended::Left.code() => {
+                Ended::Left
+            }
+            _ => Ended::Lost,
+        }
+    }
+
+    pub fn is_gone(&self) -> bool {
+        self.connection.close_reason().is_some()
+    }
+}
+
+impl Ended {
+    // Just dropping a way says 0.
+    fn code(self) -> VarInt {
+        match self {
+            Self::Lost => VarInt::from_u32(0),
+            Self::Left => VarInt::from_u32(1),
+        }
     }
 }
 
 impl Door {
     /// Both sides have to do it at about the same time. A router lets in only who was
-    /// knocked at from inside, so each knocks at every place of the other.
-    pub async fn meet(self, them: &Spot, within: Duration) -> Result<Way> {
+    /// knocked at from inside, so each knocks at every place of the other. It can be done
+    /// again from the same door when the way broke.
+    pub async fn meet(&self, them: &Spot, within: Duration) -> Result<Way> {
         let (takes, knocks) = self.key.only(&them.key)?;
         let carries = Arc::new(carries()?);
         let mut server = ServerConfig::with_crypto(Arc::new(takes));
@@ -58,10 +87,10 @@ impl Door {
         client.transport_config(carries);
 
         let picks = self.key.public < them.key;
-        let mut endpoint = Endpoint::new(
+        let mut endpoint = Endpoint::new_with_abstract_socket(
             EndpointConfig::default(),
             Some(server),
-            self.socket.into_std()?,
+            self.lent.next(),
             Arc::new(TokioRuntime),
         )?;
         endpoint.set_default_client_config(client);

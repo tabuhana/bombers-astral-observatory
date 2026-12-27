@@ -42,8 +42,12 @@ pub enum Straight {
     There,
     /// Both are. Said again when the friend's places changed.
     Meet(Spot),
-    /// The friend left, or never was one.
+    /// The friend left.
     Gone,
+    /// They aren't friends, or it's a place that nobody can be at.
+    No,
+    /// Another computer of this same person took it over.
+    Elsewhere,
 }
 
 #[cfg(test)]

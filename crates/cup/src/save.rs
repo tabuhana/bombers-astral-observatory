@@ -18,25 +18,27 @@ pub fn save(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
 }
 
 /// A file that's still coming. Never over one that's there, and never seen under its name
-/// before it's whole. Without that it's gone again.
+/// before it's whole. Without that it's gone again, unless it `stays`.
 pub struct Part {
     file: PathBuf,
     part: PathBuf,
     whole: bool,
+    stays: bool,
 }
 
 impl Part {
     /// Windows asks before it runs one, like with anything from the internet.
     pub fn begin(folder: &Path, name: &str) -> Result<(Self, File)> {
-        let file = free(folder, &safe_name(name))?;
-        let mut part = file.clone().into_os_string();
-        part.push(".part");
+        let file = free(folder, &safe_name(name), None)?;
         let part = Self {
+            part: part_of(&file),
             file,
-            part: part.into(),
             whole: false,
+            stays: false,
         };
-        let to = File::create(&part.part);
+        let mut new = OpenOptions::new();
+        let new = new.read(true).write(true).create(true).truncate(true);
+        let to = new.open(&part.part);
         let to = to.with_context(|| format!("{} can't be saved there", part.name()))?;
         #[cfg(windows)]
         {
@@ -46,6 +48,24 @@ impl Part {
             let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
         }
         Ok((part, to))
+    }
+
+    /// Goes on with one that stayed.
+    pub fn again(folder: &Path, name: &str, part: &Path) -> Result<(Self, File)> {
+        let to = OpenOptions::new().read(true).write(true).open(part)?;
+        let part = Self {
+            file: free(folder, &safe_name(name), Some(part))?,
+            part: part.to_path_buf(),
+            whole: false,
+            stays: true,
+        };
+        Ok((part, to))
+    }
+
+    /// Whoever calls this has to go on with it or delete it.
+    pub fn stays(&mut self) -> &Path {
+        self.stays = true;
+        &self.part
     }
 
     pub fn name(&self) -> String {
@@ -64,14 +84,23 @@ impl Part {
 impl Drop for Part {
     fn drop(&mut self) {
         if !self.whole {
-            let _ = fs::remove_file(&self.part);
+            if !self.stays {
+                let _ = fs::remove_file(&self.part);
+            }
             let _ = fs::remove_file(&self.file);
         }
     }
 }
 
-/// Takes the name right away, so that two at once can't get the same.
-fn free(folder: &Path, name: &str) -> Result<PathBuf> {
+fn part_of(file: &Path) -> PathBuf {
+    let mut part = file.as_os_str().to_owned();
+    part.push(".part");
+    part.into()
+}
+
+/// Takes the name right away, so that two at once can't get the same. Nor one whose part
+/// stayed, unless it's `mine`.
+fn free(folder: &Path, name: &str, mine: Option<&Path>) -> Result<PathBuf> {
     let whole = Path::new(name);
     let stem = whole.file_stem().unwrap_or_default().to_string_lossy();
     let end = whole.extension().map(|end| end.to_string_lossy());
@@ -81,6 +110,10 @@ fn free(folder: &Path, name: &str) -> Result<PathBuf> {
             1 => name.to_string(),
             _ => format!("{stem} ({number}){end}"),
         });
+        let part = part_of(&file);
+        if mine != Some(&part) && part.exists() {
+            continue;
+        }
         match OpenOptions::new().write(true).create_new(true).open(&file) {
             Ok(_) => return Ok(file),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
@@ -115,5 +148,24 @@ mod tests {
             assert!(fs::read_to_string(mark).unwrap().contains("ZoneId=3"));
         }
         assert!(save(&folder.path().join("gone"), "mask", b"one").is_err());
+    }
+
+    #[test]
+    fn one_that_stays_is_gone_on_with_and_never_covered() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut part, mut to) = Part::begin(folder.path(), "mask.bin").unwrap();
+        to.write_all(b"half").unwrap();
+        let half = part.stays().to_path_buf();
+        drop((part, to));
+        assert!(half.exists() && !folder.path().join("mask.bin").exists());
+
+        let other = save(folder.path(), "mask.bin", b"other").unwrap();
+        assert_eq!(other, folder.path().join("mask (2).bin"));
+        let (part, to) = Part::again(folder.path(), "mask.bin", &half).unwrap();
+        drop(to);
+        let whole = part.whole().unwrap();
+        assert_eq!(whole, folder.path().join("mask.bin"));
+        assert_eq!(fs::read(whole).unwrap(), b"half");
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2);
     }
 }

@@ -4,7 +4,8 @@ mod door;
 mod file;
 mod key;
 mod knock;
+mod lent;
 
 pub use door::Door;
-pub use file::{send, take};
-pub use knock::Way;
+pub use file::{Offer, Offered, send};
+pub use knock::{Ended, Way};

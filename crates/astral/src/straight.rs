@@ -50,7 +50,7 @@ impl Astral {
         let mut joined = self.joined.lock().await;
         let (one, other) = (me.to_string(), friend.clone());
         if !spot.makes_sense() || !self.store.friends_now(one, other).await? {
-            say(out, &friend, Straight::Gone);
+            say(out, &friend, Straight::No);
             return Ok(());
         }
         let mine = (me.to_string(), friend.clone());
@@ -60,7 +60,7 @@ impl Astral {
         };
         let before = joined.insert(mine, side);
         if let Some(elsewhere) = before.as_ref().filter(|before| !before.is_on(out)) {
-            say(&elsewhere.out, &friend, Straight::Gone);
+            say(&elsewhere.out, &friend, Straight::Elsewhere);
         }
         match joined.get(&(friend.clone(), me.to_string())) {
             Some(theirs) => {
@@ -90,10 +90,15 @@ impl Astral {
     /// They aren't friends any more.
     pub(crate) async fn part(&self, one: &str, other: &str) {
         let mut joined = self.joined.lock().await;
-        for (one, other) in [(one, other), (other, one)] {
-            if let Some(side) = joined.remove(&(one.to_string(), other.to_string())) {
-                say(&side.out, other, Straight::Gone);
-                self.tell_gone(&joined, one, other);
+        let both = [(one, other), (other, one)];
+        let sides = both.map(|(one, other)| joined.remove(&(one.to_string(), other.to_string())));
+        let only_one = sides.iter().flatten().count() == 1;
+        for ((one, other), side) in both.into_iter().zip(sides) {
+            if let Some(side) = side {
+                say(&side.out, other, Straight::No);
+                if only_one {
+                    self.tell_gone(&joined, one, other);
+                }
             }
         }
     }

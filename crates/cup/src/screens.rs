@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use shared::{
-    Chat, Do, Friends, FromAstral, LARGEST_FILE, LookUp, Near, News, Outbox, ToAstral, Told,
-    Unsent, Uploaded, With, safe_name,
+    Chat, DirectWith, Do, Friends, FromAstral, LARGEST_FILE, LookUp, Near, News, Outbox, ToAstral,
+    Told, Unsent, Uploaded, With, safe_name,
 };
 use tokio::fs;
 use tokio::sync::{Notify, oneshot, watch};
@@ -47,6 +47,7 @@ struct Now {
     friends_new: bool,
     chats_new: bool,
     recent: Recent,
+    direct: Vec<DirectWith>,
     unsent: ToWrite,
     /// What Astral calls the files of those that it has, by their mark.
     uploaded: HashMap<String, String>,
@@ -80,6 +81,7 @@ impl Screens {
             friends_new: false,
             chats_new: false,
             recent: Recent::default(),
+            direct: Vec::new(),
             unsent: ToWrite::read(folder),
             uploaded: HashMap::new(),
             more: more.clone(),
@@ -108,6 +110,8 @@ impl Screens {
             tell(&shows, &chats.news());
             tell(&shows, &now.waiting());
         }
+        let with = now.direct.clone();
+        tell(&shows, &News::Direct { with });
         now.screens.insert(number, shows.clone());
         (number, shows)
     }
@@ -133,6 +137,14 @@ impl Screens {
         // They don't wait there for long.
         now.uploaded.clear();
         now.tell(&News::Line { connected: false });
+    }
+
+    pub fn direct(&self, with: Vec<DirectWith>) {
+        let mut now = self.now();
+        if now.direct != with {
+            now.direct = with.clone();
+            now.tell(&News::Direct { with });
+        }
     }
 
     pub fn heard(&self, said: FromAstral) {

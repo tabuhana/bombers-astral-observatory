@@ -115,6 +115,7 @@ pub async fn stay(home: &Home) -> Result<()> {
         () = keep(home, key, line, &now, &programs) => None,
         () = programs.screens.upload(&astral) => None,
     };
+    programs.directs.off().await;
     // Off is only said once `cup on` would work again.
     drop(lock);
     if let Some(off) = off {

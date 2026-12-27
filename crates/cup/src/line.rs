@@ -1,3 +1,4 @@
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,6 +7,7 @@ use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use reqwest::{Client, StatusCode};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{CONNECT, FromAstral};
+use tokio::net::lookup_host;
 use tokio::time::timeout;
 use url::Url;
 
@@ -24,6 +26,8 @@ pub struct Line {
     pub name: String,
     socket: WebSocket,
     out: Arc<ToSend>,
+    /// What says where this computer is seen from.
+    finder: Option<SocketAddr>,
 }
 
 impl Line {
@@ -37,7 +41,7 @@ impl Line {
 
     /// Before any program can ask, or it would hear that there's no line.
     pub fn is_there(&self, programs: &Programs) {
-        programs.connected(self.out.clone());
+        programs.connected(self.out.clone(), self.finder);
     }
 
     /// Returns when the line is gone.
@@ -61,14 +65,29 @@ async fn reach(astral: &Url, key: &str) -> Result<Option<Line>> {
     let mut socket = answer.into_websocket().await?;
     while let Some(said) = socket.next().await {
         if let Message::Text(said) = said? {
-            let FromAstral::Hello { name, .. } = serde_json::from_str(&said)? else {
+            let FromAstral::Hello { name, finder } = serde_json::from_str(&said)? else {
                 bail!("it didn't say hello");
             };
             let out = Arc::default();
-            return Ok(Some(Line { name, socket, out }));
+            let finder = match finder {
+                Some(port) => find(astral, port).await,
+                None => None,
+            };
+            return Ok(Some(Line {
+                name,
+                socket,
+                out,
+                finder,
+            }));
         }
     }
     bail!("it hung up")
+}
+
+/// It listens on the older kind of address, where routers are in the way most.
+async fn find(astral: &Url, port: u16) -> Option<SocketAddr> {
+    let mut all = lookup_host((astral.host_str()?, port)).await.ok()?;
+    all.find(SocketAddr::is_ipv4)
 }
 
 // Hearing is also what answers Astral when it checks the line.

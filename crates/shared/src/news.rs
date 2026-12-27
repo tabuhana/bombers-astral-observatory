@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Chat, Friends, Message, Unsent};
+use crate::{Chat, DirectWith, Friends, Message, Unsent};
 
 /// What a screen hears from `cup` by itself, one to a line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -29,6 +29,11 @@ pub enum News {
     /// For the next five seconds.
     Writing {
         friend: String,
+    },
+    /// Everyone there or waited for to pass files straight, at first and at every change. While a file
+    /// goes, a few times a second.
+    Direct {
+        with: Vec<DirectWith>,
     },
     /// All that isn't sent yet, at every change.
     Waiting {

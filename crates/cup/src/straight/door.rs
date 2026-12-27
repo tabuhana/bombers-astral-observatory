@@ -10,6 +10,7 @@ use tokio::net::UdpSocket;
 use tokio::time::{Instant, timeout_at};
 
 use crate::straight::key::Key;
+use crate::straight::lent::Lent;
 
 const TRIES: [Duration; 3] = [
     Duration::from_millis(500),
@@ -22,10 +23,11 @@ const FAR_AWAY: SocketAddr = SocketAddr::new(
     53,
 );
 
-/// Where this computer can be knocked at, for one meeting. The same socket asks Astral how
+/// Where this computer can be knocked at, for one friend. The same socket asks Astral how
 /// it's seen, knocks and is knocked at: a router only knows it by that.
 pub struct Door {
-    pub(super) socket: UdpSocket,
+    socket: UdpSocket,
+    pub(super) lent: Lent,
     pub(super) key: Key,
     /// What says where it is seen from.
     finder: SocketAddr,
@@ -35,11 +37,8 @@ pub struct Door {
 
 impl Door {
     pub async fn open(finder: SocketAddr) -> Result<Self> {
-        Self::open_on(finder, None).await
-    }
-
-    /// On one address of this computer only, for a try.
-    pub async fn open_on(finder: SocketAddr, only: Option<IpAddr>) -> Result<Self> {
+        // With an Astral on this computer it's a try, and nobody outside is let in.
+        let only = Some(finder.ip()).filter(IpAddr::is_loopback);
         let socket = UdpSocket::from_std(socket(only)?)?;
         let port = socket.local_addr()?.port();
         let own = match only {
@@ -47,6 +46,7 @@ impl Door {
             None => [finder, FAR_AWAY].into_iter().filter_map(own).collect(),
         };
         let mut door = Self {
+            lent: Lent::new(&socket)?,
             socket,
             key: Key::new()?,
             finder,
@@ -73,6 +73,7 @@ impl Door {
     /// Has to be done now and then while waiting, or the router forgets it. True when the
     /// friend has to be told the new spot.
     pub async fn look(&mut self) -> Result<bool> {
+        self.lent.back();
         let mut ask = Ask::default();
         for wait in TRIES {
             getrandom::fill(&mut ask)?;

@@ -2,6 +2,7 @@
 
 mod admin;
 mod device;
+mod direct;
 mod emoji;
 mod files;
 mod friends;
@@ -25,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 pub use admin::{ADMIN, Decide, Decided, Everyone, Role, Someone};
 pub use device::{Device, Kind};
+pub use direct::{Between, Direct, Passes, Passing, With as DirectWith};
 pub use emoji::good_emoji;
 pub use files::{FILE_STAYS, LARGEST_FILE, safe_name};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};

@@ -10,10 +10,14 @@ env:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [style, tests]
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install $RUST --profile minimal -c clippy -c rustfmt && rustup default $RUST
-      - run: ./scripts/check.sh 2>&1 | tee check.log
+      - run: ./scripts/check.sh ${{ matrix.part }} 2>&1 | tee check.log
         shell: bash
       # The whole log is only for whoever is signed in to GitHub.
       - if: failure()

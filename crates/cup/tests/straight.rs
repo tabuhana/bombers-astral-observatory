@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use anyhow::Result;
 use astral::keep_finding;
-use cup::straight::{Door, Way, send, take};
+use cup::Part;
+use cup::straight::{Door, Ended, Offered, Way, send};
 use router::{Lets, Router};
 use shared::{Spot, Straight};
 use tokio::net::UdpSocket;
@@ -27,8 +29,7 @@ async fn finder() -> SocketAddr {
 
 /// A door behind a router, and only what the router shows of it.
 async fn behind(router: &Router, finder: SocketAddr) -> (Door, Spot) {
-    let door = Door::open_on(router.inside_of(finder).await, Some(HERE));
-    let door = door.await.unwrap();
+    let door = Door::open(router.inside_of(finder).await).await.unwrap();
     let mut spot = door.spot();
     let own = spot.places.remove(0);
     assert_eq!(spot.places.len(), 1, "it was seen where it is: {own}");
@@ -86,6 +87,21 @@ fn names(folder: &Path) -> Vec<String> {
     names
 }
 
+/// Takes the next one as `cup` does, without keeping anything for a break.
+async fn take(way: &Way, folder: &Path) -> Result<PathBuf> {
+    let mut offered = Offered::next(way).await?;
+    let (part, to) = match Part::begin(folder, &offered.offer.name) {
+        Ok(room) => room,
+        Err(error) => {
+            offered.cant_save().await;
+            return Err(error);
+        }
+    };
+    let file = offered.take(part, to, 0, &|_| {}, &|_| {}).await?;
+    offered.is_heard().await;
+    Ok(file)
+}
+
 #[tokio::test]
 async fn a_file_goes_through_two_routers_whole() {
     let (anju, kafei) = meet(Lets::WhoWasKnockedAt, Lets::WhoWasKnockedAt, None, WITHIN)
@@ -95,47 +111,103 @@ async fn a_file_goes_through_two_routers_whole() {
     let mask = file(hers.path(), "mask.bin", 3_000_001);
     let empty = file(hers.path(), "empty.txt", 0);
 
-    let (sent, taken) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+    let sent = Mutex::new(Vec::new());
     let told = |gone| sent.lock().unwrap().push(gone);
-    let heard = |name: &str, here, size| {
-        assert_eq!((name, size), ("mask.bin", 3_000_001));
-        taken.lock().unwrap().push(here);
-    };
-    let (went, came) = tokio::join!(send(&anju, &mask, &told), take(&kafei, his.path(), &heard));
+    let (went, came) = tokio::join!(send(&anju, &mask, "1", &told), take(&kafei, his.path()));
     went.unwrap();
     assert_eq!(came.unwrap(), his.path().join("mask.bin"));
-    assert_eq!(
-        fs::read(&mask).unwrap(),
-        fs::read(his.path().join("mask.bin")).unwrap()
-    );
-    for counted in [sent, taken] {
-        let counted = counted.into_inner().unwrap();
-        assert!(counted.is_sorted());
-        assert_eq!(counted.last(), Some(&3_000_001));
-    }
+    assert!(fs::read(&mask).unwrap() == fs::read(his.path().join("mask.bin")).unwrap());
+    let sent = sent.into_inner().unwrap();
+    assert!(sent.is_sorted());
+    assert_eq!(sent.last(), Some(&3_000_001));
 
     // Either side sends, and a second one of that name doesn't cover the first.
     let back = tempfile::tempdir().unwrap();
     for name in ["mask.bin", "mask (2).bin"] {
-        let mask = his.path().join("mask.bin");
-        let (went, came) = tokio::join!(
-            send(&kafei, &mask, &|_| {}),
-            take(&anju, back.path(), &|_, _, _| {})
-        );
+        let (went, came) =
+            tokio::join!(send(&kafei, &mask, "2", &|_| {}), take(&anju, back.path()));
         went.unwrap();
         assert_eq!(came.unwrap(), back.path().join(name));
     }
-    let (went, came) = tokio::join!(
-        send(&anju, &empty, &|_| {}),
-        take(&kafei, his.path(), &|_, _, _| {})
-    );
+    let (went, came) = tokio::join!(send(&anju, &empty, "3", &|_| {}), take(&kafei, his.path()));
     went.unwrap();
     came.unwrap();
     assert_eq!(names(his.path()), ["empty.txt", "mask.bin"]);
 
     let start = Instant::now();
-    tokio::join!(anju.leave(), kafei.gone());
+    let ((), ended) = tokio::join!(anju.close(Ended::Left), kafei.gone());
+    assert_eq!(ended, Ended::Left);
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn after_a_break_it_goes_on_where_it_was() {
+    const SIZE: usize = 50_000_000;
+    let finder = finder().await;
+    let (anju, kafei) = tokio::join!(Door::open(finder), Door::open(finder));
+    let (anju, kafei) = (anju.unwrap(), kafei.unwrap());
+    let (anju_at, kafei_at) = (anju.spot(), kafei.spot());
+    let again = async || {
+        let met = tokio::join!(anju.meet(&kafei_at, WITHIN), kafei.meet(&anju_at, WITHIN));
+        (met.0.unwrap(), met.1.unwrap())
+    };
+    let (hers, his) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mask = file(hers.path(), "mask.bin", SIZE);
+
+    for changed in [false, true] {
+        let (one, other) = again().await;
+        let good = Mutex::new(0);
+        let kept = |here| *good.lock().unwrap() = here;
+        let mut offered = None;
+        let takes = async {
+            let offered = offered.insert(Offered::next(&other).await.unwrap());
+            let (mut part, to) = Part::begin(his.path(), "mask.bin").unwrap();
+            let half = part.stays().to_path_buf();
+            let took = offered.take(part, to, 0, &|_| {}, &kept).await;
+            assert!(took.is_err());
+            half
+        };
+        let breaks = |gone| {
+            if gone > 40_000_000 {
+                // As when the cable is pulled: nobody closes anything in order.
+                kafei_leaves(&one);
+            }
+        };
+        let (went, half) = tokio::join!(send(&one, &mask, "1", &breaks), takes);
+        assert!(went.is_err() && one.is_gone());
+        let good = good.into_inner().unwrap();
+        assert!(good >= 16 * 1024 * 1024 && good < SIZE as u64, "{good}");
+
+        if changed {
+            let mut other = fs::read(&mask).unwrap();
+            other[1000] ^= 1;
+            fs::write(&mask, other).unwrap();
+        }
+        let (one, other) = again().await;
+        let first = Mutex::new(None);
+        let tell = |here| {
+            first.lock().unwrap().get_or_insert(here);
+        };
+        let takes = async {
+            let mut offered = Offered::next(&other).await.unwrap();
+            assert_eq!(offered.offer.mark, "1");
+            let (part, to) = Part::again(his.path(), "mask.bin", &half).unwrap();
+            let file = offered.take(part, to, good, &|_| {}, &|_| {}).await;
+            offered.is_heard().await;
+            file.unwrap()
+        };
+        let (went, whole) = tokio::join!(send(&one, &mask, "1", &tell), takes);
+        went.unwrap();
+        let expected = if changed { 0 } else { good };
+        assert_eq!(first.into_inner().unwrap(), Some(expected));
+        assert!(fs::read(&mask).unwrap() == fs::read(whole).unwrap());
+    }
+    assert_eq!(names(his.path()), ["mask (2).bin", "mask.bin"]);
+}
+
+fn kafei_leaves(way: &Way) {
+    // Closing says so at once, and only waiting for the other side takes a while.
+    let _ = futures_util::FutureExt::now_or_never(way.close(Ended::Lost));
 }
 
 #[tokio::test]
@@ -160,7 +232,7 @@ async fn two_in_one_house_need_no_astral() {
     // Nothing answers there.
     let nobody = UdpSocket::bind((HERE, 0)).await.unwrap();
     let nobody = nobody.local_addr().unwrap();
-    let open = || Door::open_on(nobody, Some(HERE));
+    let open = || Door::open(nobody);
     let (anju, kafei) = tokio::join!(open(), open());
     let (anju, kafei) = (anju.unwrap(), kafei.unwrap());
     let (anju_at, kafei_at) = (anju.spot(), kafei.spot());
@@ -173,7 +245,7 @@ async fn somebody_else_never_gets_in() {
     let finder = finder().await;
     let within = Duration::from_secs(3);
     for _ in 0..2 {
-        let open = || Door::open_on(finder, Some(HERE));
+        let open = || Door::open(finder);
         let (anju, kafei, skull) = tokio::join!(open(), open(), open());
         let (anju, kafei, skull) = (anju.unwrap(), kafei.unwrap(), skull.unwrap());
         // She expects Kafei, and it's somebody else who is there and knows hers.
@@ -210,10 +282,7 @@ async fn nothing_is_kept_of_what_broke_off() {
 
     // There's no such folder, so it can't be saved, and she hears why.
     let gone = his.path().join("gone");
-    let (went, came) = tokio::join!(
-        send(&anju, &mask, &|_| {}),
-        take(&kafei, &gone, &|_, _, _| {})
-    );
+    let (went, came) = tokio::join!(send(&anju, &mask, "1", &|_| {}), take(&kafei, &gone));
     assert!(went.unwrap_err().to_string().contains("can't save it"));
     assert!(came.is_err());
 
@@ -225,15 +294,16 @@ async fn nothing_is_kept_of_what_broke_off() {
     };
     let sends = async {
         tokio::select! {
-            _ = send(&anju, &mask, &tell) => panic!("it all went"),
+            _ = send(&anju, &mask, "2", &tell) => panic!("it all went"),
             () = halfway.notified() => {}
         }
-        anju.leave().await;
+        anju.close(Ended::Lost).await;
     };
-    let ((), came) = tokio::join!(sends, take(&kafei, his.path(), &|_, _, _| {}));
+    let ((), came) = tokio::join!(sends, take(&kafei, his.path()));
     assert!(came.is_err());
     assert_eq!(names(his.path()), [""; 0]);
-    timeout(Duration::from_secs(5), kafei.gone()).await.unwrap();
+    let ended = timeout(Duration::from_secs(5), kafei.gone()).await;
+    assert_eq!(ended.unwrap(), Ended::Lost);
 }
 
 /// What Astral says of it, so that both sides mean the same.

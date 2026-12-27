@@ -1,4 +1,4 @@
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -81,6 +81,24 @@ enum Command {
     },
     /// Take friends out of a group, or the whole group away
     Ungroup { group: String, friends: Vec<String> },
+    /// Connect straight to a friend, to pass files of any size
+    ///
+    /// Both type it, each with the other's name: cup p2p Kafei
+    ///
+    /// Files go from one computer to the other and never through Astral. Your friend's
+    /// computer sees your internet address, and you see theirs.
+    ///
+    /// cup p2p stop    closes it
+    #[command(verbatim_doc_comment)]
+    P2p { name: Vec<String> },
+    /// Send files to the friend you're connected with by cup p2p
+    Send {
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Who, when you're connected with more than one
+        #[arg(long)]
+        to: Option<String>,
+    },
     /// How much you keep on Astral, and how much you can
     Space,
     /// Your friend code, to give to someone
@@ -268,6 +286,19 @@ async fn run(command: Command) -> Result<()> {
             friends,
         } => cup.join(&group, &friends).await?,
         Command::Ungroup { group, friends } => cup.leave(&group, &friends).await?,
+        Command::P2p { name } => match name.first().map(String::as_str) {
+            None => cup.p2p().await?,
+            Some("stop") => cup.p2p_stop(&name[1..].join(" ")).await?,
+            Some(_) => {
+                let tell = |said: &str| print(said.to_string());
+                cup.p2p_with(&name.join(" "), &tell).await?
+            }
+        },
+        Command::Send { files, to } => {
+            let went = cup.send(&files, to.as_deref(), &goes).await;
+            goes("");
+            went?
+        }
         Command::Space => cup.space().await?,
         Command::Admin { what: None } => cup.everyone().await?,
         Command::Admin { what: Some(what) } => match what {
@@ -287,6 +318,14 @@ async fn run(command: Command) -> Result<()> {
     };
     println!("{said}");
     Ok(())
+}
+
+/// Over the line before, for somebody who is watching.
+fn goes(said: &str) {
+    let mut out = std::io::stdout();
+    if out.is_terminal() {
+        let _ = write!(out, "\r\x1b[K{said}").and_then(|()| out.flush());
+    }
 }
 
 fn thing() -> impl TypedValueParser<Value = &'static Thing> {

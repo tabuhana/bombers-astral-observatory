@@ -734,7 +734,7 @@ async fn shows(screen: &mut Screen) -> Option<News> {
     loop {
         let hear = timeout(Duration::from_secs(20), screen.hear());
         match hear.await.expect("heard nothing").unwrap() {
-            Some(News::Chats { .. } | News::Waiting { .. }) => {}
+            Some(News::Chats { .. } | News::Waiting { .. } | News::Direct { .. }) => {}
             said => return said,
         }
     }
