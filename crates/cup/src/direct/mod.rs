@@ -63,6 +63,7 @@ struct With {
 /// What a meeting hears from outside.
 enum Hears {
     Meet(Spot),
+    Left,
     Elsewhere,
     /// Astral is there again, and doesn't know of it.
     Line,
@@ -139,6 +140,7 @@ impl Directs {
                 return self.tell(&now);
             }
             Straight::Meet(spot) => Hears::Meet(spot),
+            Straight::Left => Hears::Left,
             Straight::Elsewhere => Hears::Elsewhere,
         };
         if let Some(with) = now.with.get(&friend) {

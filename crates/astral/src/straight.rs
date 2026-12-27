@@ -39,7 +39,7 @@ impl Astral {
         match spot {
             Some(spot) => self.join(me, friend, spot, out).await,
             None => {
-                self.leave(me, out, Some(&friend)).await;
+                self.close(me, out, &friend).await;
                 Ok(())
             }
         }
@@ -73,13 +73,23 @@ impl Astral {
         Ok(())
     }
 
-    /// Out of the one with that friend, or of all, but only where this line joined.
-    pub(crate) async fn leave(&self, me: &str, out: &Arc<Out>, friend: Option<&str>) {
+    async fn close(&self, me: &str, out: &Arc<Out>, friend: &str) {
+        let mut joined = self.joined.lock().await;
+        let mine = (me.to_string(), friend.to_string());
+        if joined.get(&mine).is_some_and(|side| side.is_on(out)) {
+            joined.remove(&mine);
+            if let Some(theirs) = joined.get(&(mine.1, mine.0)) {
+                say(&theirs.out, me, Straight::Left);
+            }
+            self.tell_gone(&joined, me, friend);
+        }
+    }
+
+    /// The line is gone, and with it everywhere it joined.
+    pub(crate) async fn leave(&self, me: &str, out: &Arc<Out>) {
         let mut joined = self.joined.lock().await;
         let left: Vec<String> = joined
-            .extract_if(|(one, other), side| {
-                one == me && friend.is_none_or(|friend| friend == other) && side.is_on(out)
-            })
+            .extract_if(|(one, _), side| one == me && side.is_on(out))
             .map(|((_, other), _)| other)
             .collect();
         for friend in left {

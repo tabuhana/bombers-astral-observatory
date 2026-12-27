@@ -5,7 +5,7 @@ use std::time::Duration;
 use anyhow::Result;
 use shared::Spot;
 use shared::stun::{Ask, answered, question};
-use socket2::{Domain, Socket, Type};
+use socket2::{Domain, SockRef, Socket, Type};
 use tokio::net::UdpSocket;
 use tokio::time::{Instant, timeout_at};
 
@@ -17,6 +17,7 @@ const TRIES: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
 ];
+const ROOM: usize = 4 * 1024 * 1024;
 // Nothing is sent there. The computer only says which address it would send from.
 const FAR_AWAY: SocketAddr = SocketAddr::new(
     IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888)),
@@ -149,6 +150,10 @@ fn socket(only: Option<IpAddr>) -> io::Result<std::net::UdpSocket> {
             both().or_else(|_: io::Error| std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)))?
         }
     };
+    // Windows gives so little that much is lost and sent again. Less than asked for works too.
+    let has = SockRef::from(&socket);
+    let _ = has.set_recv_buffer_size(ROOM);
+    let _ = has.set_send_buffer_size(ROOM);
     socket.set_nonblocking(true)?;
     Ok(socket)
 }

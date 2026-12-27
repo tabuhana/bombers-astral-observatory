@@ -48,7 +48,7 @@ pub async fn connect(
                 () = until_signed_out(&session, &astral) => None,
             };
             astral.news.forget(me, &out);
-            astral.leave(me, &out, None).await;
+            astral.leave(me, &out).await;
             let left = astral.lobbies.hang_up(programs).await;
             drop(here);
             astral.news.about(me);

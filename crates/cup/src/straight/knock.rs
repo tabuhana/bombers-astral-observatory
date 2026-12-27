@@ -19,7 +19,8 @@ use crate::straight::door::{Door, plain};
 const MOST_TRIED: usize = 16;
 const MOST_COMING: usize = 16;
 const SILENT: Duration = Duration::from_secs(30);
-const STILL_HERE: Duration = Duration::from_secs(10);
+/// A goodbye can get lost, and then this finds out.
+const STILL_HERE: Duration = Duration::from_secs(5);
 /// So the first knocks come quickly one after another.
 const FIRST_GUESS: Duration = Duration::from_millis(100);
 /// How much can be on its way at once: 100 Mbit a second to the other side of the world.

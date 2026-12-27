@@ -8,7 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
 use shared::{Between, Passes, Passing, Spot, safe_name};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{sleep, timeout};
@@ -75,18 +74,18 @@ impl Directs {
             let them = match next.take() {
                 Some(them) => them,
                 None => match self.waits(who, &mut door, &mut hears).await {
-                    Some(them) => them,
-                    None => return Over::Elsewhere,
+                    Ok(them) => them,
+                    Err(over) => return over,
                 },
             };
             let met = tokio::select! {
                 biased;
-                newer = newer(&mut hears) => match newer {
-                    Some(them) => {
+                newer = newer_place(&mut hears) => match newer {
+                    Ok(them) => {
                         next = Some(them);
                         continue;
                     }
-                    None => return Over::Elsewhere,
+                    Err(over) => return over,
                 },
                 met = door.meet(&them, PATIENCE) => met,
             };
@@ -106,8 +105,8 @@ impl Directs {
                 biased;
                 // They lost it, and are at the door again.
                 newer = newer(&mut hears) => match newer {
-                    Some(them) => next = Some(them),
-                    None => return Over::Elsewhere,
+                    Ok(them) => next = Some(them),
+                    Err(over) => return over,
                 },
                 ended = way.gone() => if ended == Ended::Left {
                     return Over::Left;
@@ -118,27 +117,28 @@ impl Directs {
             drop(way);
             if next.is_none() {
                 match timeout(THEY_NOTICED, newer(&mut hears)).await {
-                    Ok(Some(them)) => next = Some(them),
-                    Ok(None) => return Over::Elsewhere,
+                    Ok(Ok(them)) => next = Some(them),
+                    Ok(Err(over)) => return over,
                     Err(_) => self.joins(who, &door),
                 }
             }
         }
     }
 
-    /// Until the friend is there too. None when it's over.
+    /// Until the friend is there too.
     async fn waits(
         &self,
         who: &Who,
         door: &mut Door,
         hears: &mut UnboundedReceiver<Hears>,
-    ) -> Option<Spot> {
+    ) -> Result<Spot, Over> {
         loop {
             let again = tokio::select! {
-                said = hears.recv() => match said? {
-                    Hears::Meet(them) => return Some(them),
-                    Hears::Elsewhere => return None,
-                    Hears::Line => true,
+                said = hears.recv() => match said {
+                    Some(Hears::Meet(them)) => return Ok(them),
+                    Some(Hears::Left) => return Err(Over::Left),
+                    Some(Hears::Elsewhere) | None => return Err(Over::Elsewhere),
+                    Some(Hears::Line) => true,
                 },
                 () = sleep(LOOK_AGAIN) => false,
             };
@@ -251,7 +251,7 @@ impl Directs {
     }
 
     /// Goes on with what is there of it.
-    fn makes_room(&self, who: &Who, offer: &Offer) -> Result<(Part, File, u64)> {
+    fn makes_room(&self, who: &Who, offer: &Offer) -> anyhow::Result<(Part, File, u64)> {
         let mut now = self.now();
         let friend = &who.friend;
         let mark = &offer.mark;
@@ -301,7 +301,7 @@ impl Directs {
     }
 
     /// Where it was saved, or why it isn't there.
-    fn is_over(&self, who: &Who, mark: &str, went: Result<Option<PathBuf>>) {
+    fn is_over(&self, who: &Who, mark: &str, went: anyhow::Result<Option<PathBuf>>) {
         let mut now = self.now();
         let Some(with) = now.mine(who) else {
             return;
@@ -341,13 +341,24 @@ impl Directs {
     }
 }
 
-/// The friend's newest place. None when it's over.
-async fn newer(hears: &mut UnboundedReceiver<Hears>) -> Option<Spot> {
+/// The friend's newest place.
+async fn newer(hears: &mut UnboundedReceiver<Hears>) -> Result<Spot, Over> {
     loop {
-        match hears.recv().await? {
-            Hears::Meet(them) => return Some(them),
-            Hears::Elsewhere => return None,
-            Hears::Line => {}
+        match hears.recv().await {
+            Some(Hears::Meet(them)) => return Ok(them),
+            Some(Hears::Left) => return Err(Over::Left),
+            Some(Hears::Elsewhere) | None => return Err(Over::Elsewhere),
+            Some(Hears::Line) => {}
+        }
+    }
+}
+
+/// While both knock. A friend who gives up a moment earlier found no way either.
+async fn newer_place(hears: &mut UnboundedReceiver<Hears>) -> Result<Spot, Over> {
+    loop {
+        match newer(hears).await {
+            Err(Over::Left) => {}
+            heard => return heard,
         }
     }
 }

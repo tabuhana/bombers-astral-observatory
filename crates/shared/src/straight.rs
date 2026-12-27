@@ -42,8 +42,10 @@ pub enum Straight {
     There,
     /// Both are. Said again when the friend's places changed.
     Meet(Spot),
-    /// The friend left.
+    /// The friend isn't there any more. Their line may just be gone.
     Gone,
+    /// The friend closed it, said only to where both had joined.
+    Left,
     /// They aren't friends, or it's a place that nobody can be at.
     No,
     /// Another computer of this same person took it over.

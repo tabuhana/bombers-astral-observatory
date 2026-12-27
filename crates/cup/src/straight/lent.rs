@@ -1,8 +1,7 @@
 use std::io::{self, IoSliceMut};
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 
 use quinn::udp::{RecvMeta, Transmit};
@@ -15,7 +14,7 @@ use tokio::net::UdpSocket;
 #[derive(Debug)]
 pub struct Lent {
     socket: Arc<dyn AsyncUdpSocket>,
-    newest: Arc<AtomicU64>,
+    newest: Arc<Mutex<u64>>,
     number: u64,
 }
 
@@ -40,7 +39,13 @@ impl Lent {
 
     /// Nobody it was lent to hears anything any more.
     pub fn back(&self) -> u64 {
-        self.newest.fetch_add(1, Ordering::SeqCst) + 1
+        let mut newest = self.newest();
+        *newest += 1;
+        *newest
+    }
+
+    fn newest(&self) -> MutexGuard<'_, u64> {
+        self.newest.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -59,7 +64,9 @@ impl AsyncUdpSocket for Lent {
         into: &mut [IoSliceMut<'_>],
         about: &mut [RecvMeta],
     ) -> Poll<io::Result<usize>> {
-        match self.newest.load(Ordering::SeqCst) == self.number {
+        // Held while asking: only the last who asked is woken.
+        let newest = self.newest();
+        match *newest == self.number {
             true => self.socket.poll_recv(context, into, about),
             false => Poll::Pending,
         }

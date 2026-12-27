@@ -170,6 +170,7 @@ async fn two_friends_hear_where_the_other_is_once_both_joined() {
     hers.hears_nothing().await;
 
     hers.leaves(&kafei).await;
+    his_other.hears(&anju, Straight::Left).await;
     his_other.hears(&anju, Straight::Gone).await;
     his_other.hears_nothing().await;
 }
