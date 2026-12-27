@@ -16,8 +16,8 @@ use fake::Fake;
 use fake::buckets::DOT;
 use serde_json::{Value, json};
 use shared::{
-    Chat, Do, End, Friends, Heard, Lobby, LookUp, Make, Message, Near, News, Page, Play, Say,
-    Status, Thing, To, Unsent, Why,
+    Chat, Do, End, Friends, Heard, LIBRARY_KEY, Lobby, LookUp, Make, Message, Near, News, Page,
+    Play, SPARE_KEY, Say, Status, Thing, To, Unsent, Why,
 };
 use tokio::io::{AsyncWriteExt, BufReader, duplex};
 use tokio::time::{sleep, timeout};
@@ -670,6 +670,22 @@ fn fetching_says_why_not_in_one_line() {
     let said = String::from_utf8(went.stdout).unwrap();
     assert_eq!(said.lines().count(), 1);
     assert!(said.starts_with(r#"{"now":"not","why":""#), "{said}");
+}
+
+/// Bombers' packing asks for them, and what a try is given must not fool it.
+#[test]
+fn it_says_which_keys_of_the_library_are_built_in() {
+    let went = Command::new(env!("CARGO_BIN_EXE_cup"))
+        .arg("keys")
+        .env("CUP_LIBRARY_KEY", "tried")
+        .env("CUP_LIBRARY_SPARE", "tried")
+        .output()
+        .unwrap();
+    assert!(went.status.success() && went.stderr.is_empty());
+    let said = String::from_utf8(went.stdout).unwrap();
+    assert_eq!(said.lines().count(), 1);
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said, json!({ "key": LIBRARY_KEY, "spare": SPARE_KEY }));
 }
 
 /// Bombers Notebook will read what `cup on` prints, so its end has to come.

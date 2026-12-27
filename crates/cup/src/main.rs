@@ -121,6 +121,9 @@ enum Command {
         #[arg(long)]
         check: bool,
     },
+    /// The public halves of the library's keys built into this cup, for packing Bombers
+    #[command(hide = true)]
+    Keys,
     /// What `cup on` leaves running
     #[command(hide = true)]
     Stay,
@@ -160,6 +163,10 @@ async fn main() -> ExitCode {
                 check,
             };
             fetch(&asked).await
+        }
+        Command::Keys => {
+            print(serde_json::to_string(&LibraryKeys::built_in()).expect("only words"));
+            Ok(true)
         }
         command => run(command).await.map(|()| true),
     };
@@ -276,7 +283,7 @@ async fn run(command: Command) -> Result<()> {
         Command::Block(who) => cup.act(Act::Block, &who.name.join(" ")).await?,
         Command::Unblock(who) => cup.act(Act::Unblock, &who.name.join(" ")).await?,
         Command::Stay => return stay(&cup.home).await,
-        Command::Get { .. } => unreachable!("fetched before"),
+        Command::Get { .. } | Command::Keys => unreachable!("done before"),
     };
     println!("{said}");
     Ok(())

@@ -48,7 +48,7 @@ impl Sealed {
 }
 
 /// The public halves of the two keys.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct LibraryKeys {
     pub key: String,
     pub spare: Option<String>,
