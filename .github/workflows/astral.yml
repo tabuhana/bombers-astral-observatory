@@ -13,7 +13,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install $RUST --profile minimal -c clippy -c rustfmt && rustup default $RUST
-      - run: ./scripts/check.sh
+      - run: ./scripts/check.sh 2>&1 | tee check.log
+        shell: bash
+      # The whole log is only for whoever is signed in to GitHub.
+      - if: failure()
+        run: |
+          said=$(grep -vE '^ +(Compiling|Checking|Downloaded|Downloading|Running)|\.\.\. ok$' check.log | tail -c 30000)
+          said=${said//'%'/'%25'}
+          echo "::error title=What went wrong::${said//$'\n'/'%0A'}"
 
   build:
     if: github.ref == 'refs/heads/main'

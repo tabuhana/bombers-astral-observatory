@@ -37,6 +37,7 @@ use crate::seal::Seal;
 use crate::sign_in::{self, Waiting};
 use crate::space;
 use crate::store::Store;
+use crate::straight::Joined;
 
 const LONGEST: Duration = Duration::from_secs(30);
 // A big one, over a slow line.
@@ -62,6 +63,9 @@ pub struct Astral {
     pub(crate) lobbies: Lobbies,
     pub(crate) news: News,
     pub(crate) messages: Messages,
+    pub(crate) joined: Joined,
+    /// The port of `keep_finding`, when there is one.
+    pub(crate) finder: Option<u16>,
     pub(crate) pace: Pace,
 }
 
@@ -113,6 +117,8 @@ impl Astral {
             lobbies: Lobbies::new(store.clone()),
             news: News::default(),
             messages: Messages::new(None),
+            joined: Joined::default(),
+            finder: None,
             store,
             discord,
             online: Online::default(),
@@ -139,6 +145,10 @@ impl Astral {
     pub fn with_messages(self, seal: Option<Arc<Seal>>) -> Self {
         let messages = Messages::new(seal);
         Self { messages, ..self }
+    }
+
+    pub fn with_finder(self, finder: Option<u16>) -> Self {
+        Self { finder, ..self }
     }
 
     pub fn with_pace(self, pace: Pace) -> Self {

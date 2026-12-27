@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Do, LookUp};
+use crate::{Do, LookUp, Spot};
 
 /// The largest `Say`. A whole table of today's largest games fits.
 pub const LARGEST_SAID: usize = 64 * 1024;
@@ -305,6 +305,11 @@ pub enum ToAstral {
     LookUp {
         ask: u32,
         what: LookUp,
+    },
+    /// Waits for this friend to talk straight to them. Without a spot it's over.
+    Straight {
+        friend: String,
+        spot: Option<Spot>,
     },
 }
 

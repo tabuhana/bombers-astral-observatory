@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use astral::{
-    Astral, Places, Seal, Settings, Source, Store, Wanted, hand_over, keep_lobbies, keep_news,
-    keep_tidy, pictures_bucket, serve,
+    Astral, Places, Seal, Settings, Source, Store, Wanted, hand_over, keep_finding, keep_lobbies,
+    keep_news, keep_tidy, pictures_bucket, serve,
 };
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -86,6 +86,10 @@ async fn run() -> Result<()> {
     let store = Store::open(&settings.data)?;
     let door = TcpListener::bind((Ipv4Addr::LOCALHOST, settings.port)).await?;
     println!("Astral is listening on {}", door.local_addr()?);
+    if let Some(port) = settings.finder {
+        let finder = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).await?;
+        tokio::spawn(keep_finding(finder));
+    }
     let places = Places::new(settings.data.clone(), Source::default());
     tokio::spawn(places.clone().keep_fresh());
     let mut messages = settings.messages();
@@ -99,7 +103,8 @@ async fn run() -> Result<()> {
     let astral = Astral::new(store, places, settings.discord()?)
         .with_messages(messages)
         .with_bucket(settings.pictures()?)
-        .with_library(settings.library()?);
+        .with_library(settings.library()?)
+        .with_finder(settings.finder);
     let astral = Arc::new(astral);
     tokio::spawn(keep_tidy(astral.clone()));
     tokio::spawn(keep_lobbies(astral.clone()));

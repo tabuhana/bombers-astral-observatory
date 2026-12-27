@@ -1,0 +1,131 @@
+//! Tells two friends where the other's `cup` is, once both have joined, so that they can
+//! talk without Astral. It's only in memory, and nothing of what they say comes by here.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::Result;
+use shared::{FromAstral, Spot, Straight};
+use tokio::sync::Mutex;
+
+use crate::app::Astral;
+use crate::friends::are_friends;
+use crate::room::{Out, text};
+use crate::store::Store;
+
+/// Who has joined, and with whom.
+pub type Joined = Mutex<HashMap<(String, String), Side>>;
+
+pub struct Side {
+    out: Arc<Out>,
+    spot: Spot,
+}
+
+impl Side {
+    fn is_on(&self, out: &Arc<Out>) -> bool {
+        Arc::ptr_eq(&self.out, out)
+    }
+}
+
+impl Astral {
+    /// Without a spot they leave.
+    pub(crate) async fn straight(
+        &self,
+        me: &str,
+        friend: String,
+        spot: Option<Spot>,
+        out: &Arc<Out>,
+    ) -> Result<()> {
+        match spot {
+            Some(spot) => self.join(me, friend, spot, out).await,
+            None => {
+                self.leave(me, out, Some(&friend)).await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn join(&self, me: &str, friend: String, spot: Spot, out: &Arc<Out>) -> Result<()> {
+        // Held while asking, so nobody stays in who was removed meanwhile.
+        let mut joined = self.joined.lock().await;
+        let (one, other) = (me.to_string(), friend.clone());
+        if !spot.makes_sense() || !self.store.friends_now(one, other).await? {
+            say(out, &friend, Straight::Gone);
+            return Ok(());
+        }
+        let mine = (me.to_string(), friend.clone());
+        let side = Side {
+            out: out.clone(),
+            spot: spot.clone(),
+        };
+        let before = joined.insert(mine, side);
+        if let Some(elsewhere) = before.as_ref().filter(|before| !before.is_on(out)) {
+            say(&elsewhere.out, &friend, Straight::Gone);
+        }
+        match joined.get(&(friend.clone(), me.to_string())) {
+            Some(theirs) => {
+                say(out, &friend, Straight::Meet(theirs.spot.clone()));
+                say(&theirs.out, me, Straight::Meet(spot));
+            }
+            None if before.is_none() => self.news.send_to(&friend, &about(me, Straight::There)),
+            None => {}
+        }
+        Ok(())
+    }
+
+    /// Out of the one with that friend, or of all, but only where this line joined.
+    pub(crate) async fn leave(&self, me: &str, out: &Arc<Out>, friend: Option<&str>) {
+        let mut joined = self.joined.lock().await;
+        let left: Vec<String> = joined
+            .extract_if(|(one, other), side| {
+                one == me && friend.is_none_or(|friend| friend == other) && side.is_on(out)
+            })
+            .map(|((_, other), _)| other)
+            .collect();
+        for friend in left {
+            self.tell_gone(&joined, me, &friend);
+        }
+    }
+
+    /// They aren't friends any more.
+    pub(crate) async fn part(&self, one: &str, other: &str) {
+        let mut joined = self.joined.lock().await;
+        for (one, other) in [(one, other), (other, one)] {
+            if let Some(side) = joined.remove(&(one.to_string(), other.to_string())) {
+                say(&side.out, other, Straight::Gone);
+                self.tell_gone(&joined, one, other);
+            }
+        }
+    }
+
+    /// Someone starts watching, and hears who waits for them.
+    pub(crate) async fn show_waiting(&self, me: &str, out: &Arc<Out>) {
+        let joined = self.joined.lock().await;
+        for (one, _) in joined.keys().filter(|(_, other)| other == me) {
+            say(out, one, Straight::There);
+        }
+    }
+
+    fn tell_gone(&self, joined: &HashMap<(String, String), Side>, me: &str, friend: &str) {
+        self.news.send_to(friend, &about(me, Straight::Gone));
+        let theirs = joined.get(&(friend.to_string(), me.to_string()));
+        if let Some(theirs) = theirs.filter(|side| !self.news.hears(friend, &side.out)) {
+            say(&theirs.out, me, Straight::Gone);
+        }
+    }
+}
+
+impl Store {
+    async fn friends_now(&self, one: String, other: String) -> Result<bool> {
+        self.with(move |db| are_friends(db, &one, &other)).await
+    }
+}
+
+fn about(friend: &str, now: Straight) -> FromAstral {
+    let friend = friend.to_string();
+    FromAstral::Straight { friend, now }
+}
+
+fn say(out: &Out, friend: &str, now: Straight) {
+    out.sure(text(&about(friend, now)));
+}

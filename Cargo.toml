@@ -26,6 +26,7 @@ interprocess = { version = "2", features = ["tokio"] }
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 keyring = "4"
 open = "5"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
 reqwest = { version = "0.13", features = ["form", "json", "stream"] }
 reqwest-websocket = "0.6"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
@@ -33,6 +34,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
 sha2 = "0.11"
+socket2 = "0.6"
 tempfile = "3"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tower-http = { version = "0.7", features = ["timeout"] }

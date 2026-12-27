@@ -28,6 +28,7 @@ mod sign_in;
 mod space;
 mod status;
 mod stay;
+pub mod straight;
 mod talks;
 mod unpack;
 mod unsent;

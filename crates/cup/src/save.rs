@@ -1,7 +1,7 @@
 //! Puts a file from somebody else on this computer.
 
-use std::fs::{self, OpenOptions};
-use std::io::ErrorKind;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -9,33 +9,65 @@ use shared::safe_name;
 
 const TRIES: u32 = 1000;
 
-/// Never over a file that's there, and never seen under its name before it's whole.
-/// Windows asks before it runs one, like with anything from the internet.
 pub fn save(folder: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
-    let name = safe_name(name);
-    let file = free(folder, &name)?;
-    let mut part = file.clone().into_os_string();
-    part.push(".part");
-    let part = PathBuf::from(part);
-    let saved = write(&part, bytes).and_then(|()| Ok(fs::rename(&part, &file)?));
-    if saved.is_err() {
-        let _ = fs::remove_file(&part);
-        let _ = fs::remove_file(&file);
-    }
-    saved.with_context(|| format!("{name} couldn't be saved"))?;
-    Ok(file)
+    let (part, mut to) = Part::begin(folder, name)?;
+    to.write_all(bytes)
+        .with_context(|| format!("{} couldn't be saved", part.name()))?;
+    drop(to);
+    part.whole()
 }
 
-fn write(part: &Path, bytes: &[u8]) -> Result<()> {
-    fs::write(part, bytes)?;
-    #[cfg(windows)]
-    {
-        let mut mark = part.as_os_str().to_owned();
-        mark.push(":Zone.Identifier");
-        // Not every disk can keep that, and a browser saves there all the same.
-        let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+/// A file that's still coming. Never over one that's there, and never seen under its name
+/// before it's whole. Without that it's gone again.
+pub struct Part {
+    file: PathBuf,
+    part: PathBuf,
+    whole: bool,
+}
+
+impl Part {
+    /// Windows asks before it runs one, like with anything from the internet.
+    pub fn begin(folder: &Path, name: &str) -> Result<(Self, File)> {
+        let file = free(folder, &safe_name(name))?;
+        let mut part = file.clone().into_os_string();
+        part.push(".part");
+        let part = Self {
+            file,
+            part: part.into(),
+            whole: false,
+        };
+        let to = File::create(&part.part);
+        let to = to.with_context(|| format!("{} can't be saved there", part.name()))?;
+        #[cfg(windows)]
+        {
+            let mut mark = part.part.as_os_str().to_owned();
+            mark.push(":Zone.Identifier");
+            // Not every disk can keep that, and a browser saves there all the same.
+            let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+        }
+        Ok((part, to))
     }
-    Ok(())
+
+    pub fn name(&self) -> String {
+        let name = self.file.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+
+    pub fn whole(mut self) -> Result<PathBuf> {
+        let named = fs::rename(&self.part, &self.file);
+        named.with_context(|| format!("{} couldn't be saved", self.name()))?;
+        self.whole = true;
+        Ok(self.file.clone())
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if !self.whole {
+            let _ = fs::remove_file(&self.part);
+            let _ = fs::remove_file(&self.file);
+        }
+    }
 }
 
 /// Takes the name right away, so that two at once can't get the same.

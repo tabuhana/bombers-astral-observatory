@@ -17,6 +17,8 @@ mod profile;
 mod secret;
 mod space;
 mod status;
+mod straight;
+pub mod stun;
 mod things;
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +51,7 @@ use secret::FINGERPRINT;
 pub use secret::{fingerprint, new_secret};
 pub use space::{SPACE, Space, Takes, size};
 pub use status::{STATUS, Status};
+pub use straight::{MOST_PLACES, Spot, Straight};
 pub use things::{ABOUT, BANNER, BIRTHDAY, LOCATION, PICTURE, ROW, THINGS, TIMEZONE, Thing};
 
 /// Where a browser goes to sign in, with `Start` in the address.
@@ -111,6 +114,9 @@ pub enum FromAstral {
     /// Always first.
     Hello {
         name: String,
+        /// Where it says which address a `cup` is seen from, when it does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finder: Option<u16>,
     },
     /// A program is in a lobby now, or back in it.
     Seated {
@@ -157,6 +163,10 @@ pub enum FromAstral {
     Writing {
         friend: String,
     },
+    Straight {
+        friend: String,
+        now: Straight,
+    },
     /// The answer to a `Do` or a `LookUp`.
     Told {
         ask: u32,
@@ -172,6 +182,7 @@ mod tests {
     fn what_goes_over_the_line_keeps_its_shape() {
         let hello = FromAstral::Hello {
             name: "Anju".to_string(),
+            finder: None,
         };
         let text = r#"{"says":"hello","name":"Anju"}"#;
 

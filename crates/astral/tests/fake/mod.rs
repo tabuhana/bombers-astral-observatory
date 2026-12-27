@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use astral::{
-    Astral, Discord, Places, Seal, Sites, Source, Store, keep_lobbies, keep_news, keep_tidy, serve,
+    Astral, Discord, Places, Seal, Sites, Source, Store, keep_finding, keep_lobbies, keep_news,
+    keep_tidy, serve,
 };
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -23,7 +24,7 @@ use bucket::Bucket;
 use buckets::FakeBucket;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::runtime::Runtime;
 
 type Fields = HashMap<String, String>;
@@ -97,13 +98,15 @@ impl Fake {
                 astral,
                 discords,
                 TcpListener::bind("127.0.0.1:0").await.unwrap(),
+                UdpSocket::bind("127.0.0.1:0").await.unwrap(),
             )
         });
-        let (door, discords, buckets) = doors.await.unwrap();
+        let (door, discords, buckets, finds) = doors.await.unwrap();
         let place = format!("http://{}", buckets.local_addr().unwrap());
         let pictures = format!("{place}/pictures");
         let shelf = format!("{place}/library");
         let address = door.local_addr().unwrap();
+        let finder = finds.local_addr().unwrap().port();
         let site = format!("http://{}", discords.local_addr().unwrap());
         let source = Source {
             site: format!("{site}/dump"),
@@ -122,12 +125,14 @@ impl Fake {
             astral
                 .with_bucket(Some(reach(&pictures)))
                 .with_library(Some(reach(&shelf)))
-                .with_messages(Some(seal("A"))),
+                .with_messages(Some(seal("A")))
+                .with_finder(Some(finder)),
         ));
 
         runtime.spawn(keep_tidy(astral.clone()));
         runtime.spawn(keep_lobbies(astral.clone()));
         runtime.spawn(keep_news(astral.clone()));
+        runtime.spawn(keep_finding(finds));
         let pages_of_bucket = buckets::pages(bucket.clone(), library.clone());
         runtime.spawn(async move { axum::serve(buckets, pages_of_bucket).await });
         let pages = pages(discord.clone());

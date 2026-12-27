@@ -91,8 +91,10 @@ async fn connect(fake: &Fake, key: &str) -> WebSocket {
         panic!("no hello");
     };
     let hello: FromAstral = serde_json::from_str(&hello).unwrap();
-    let name = "Anju".to_string();
-    assert_eq!(hello, FromAstral::Hello { name });
+    let FromAstral::Hello { name, finder } = hello else {
+        panic!("{hello:?}");
+    };
+    assert_eq!((name.as_str(), finder.is_some()), ("Anju", true));
     line
 }
 

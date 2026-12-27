@@ -65,6 +65,7 @@ pub async fn change(
         astral.news.tell(&[&me, &other]);
         // It can change which lobbies they're asked to.
         if parts {
+            astral.part(&me, &other).await;
             astral.lobbies.yours(&me).await?;
             astral.lobbies.yours(&other).await?;
         }

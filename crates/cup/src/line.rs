@@ -61,7 +61,7 @@ async fn reach(astral: &Url, key: &str) -> Result<Option<Line>> {
     let mut socket = answer.into_websocket().await?;
     while let Some(said) = socket.next().await {
         if let Message::Text(said) = said? {
-            let FromAstral::Hello { name } = serde_json::from_str(&said)? else {
+            let FromAstral::Hello { name, .. } = serde_json::from_str(&said)? else {
                 bail!("it didn't say hello");
             };
             let out = Arc::default();

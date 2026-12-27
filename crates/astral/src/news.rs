@@ -84,6 +84,12 @@ impl News {
         lock(&self.watching).contains_key(person)
     }
 
+    pub fn hears(&self, person: &str, out: &Arc<Out>) -> bool {
+        let watching = lock(&self.watching);
+        let mut theirs = watching.get(person).into_iter().flatten();
+        theirs.any(|one| Arc::ptr_eq(&one.out, out))
+    }
+
     /// To everything they have open.
     pub fn send_to(&self, person: &str, what: &FromAstral) {
         for one in lock(&self.watching).get(person).into_iter().flatten() {

@@ -17,6 +17,9 @@ type Kept = (Url, String, String);
 pub struct Settings {
     pub port: u16,
     pub data: PathBuf,
+    /// Where it says which address a `cup` is seen from. Everybody has to reach that one
+    /// over UDP.
+    pub finder: Option<u16>,
     /// How everyone else reaches Astral.
     address: Url,
     discord_id: String,
@@ -48,6 +51,11 @@ impl Settings {
         if parsed_port.is_none() && !port.is_empty() {
             wrong.push(format!("ASTRAL_PORT is {port}, which is not a port"));
         }
+        let finder = get("ASTRAL_FINDER").filter(|port| !port.trim().is_empty());
+        let parsed_finder = finder.as_ref().and_then(|port| port.parse().ok());
+        if let (Some(port), None | Some(0)) = (&finder, parsed_finder) {
+            wrong.push(format!("ASTRAL_FINDER is {port}, which is not a port"));
+        }
         let parsed_address = Url::parse(&address)
             .ok()
             .filter(|address| address.scheme() == "https" && address.path() == "/");
@@ -72,6 +80,7 @@ impl Settings {
             (Some(port), Some(address)) if wrong.is_empty() => Ok(Self {
                 port,
                 data: data.into(),
+                finder: parsed_finder,
                 address,
                 discord_id,
                 discord_secret,
@@ -174,7 +183,7 @@ mod tests {
     fn good_settings_are_read() {
         let settings = Settings::read(good).unwrap();
 
-        assert_eq!(settings.port, 4000);
+        assert_eq!((settings.port, settings.finder), (4000, None));
         assert_eq!(settings.data, PathBuf::from("/home/astral/data"));
         assert!(settings.pictures().unwrap().is_none());
         assert!(settings.library().unwrap().is_none());
@@ -220,6 +229,7 @@ mod tests {
         let wrong = Settings::read(|name| match name {
             "ASTRAL_PORT" => Some("many".to_string()),
             "ASTRAL_ADDRESS" => Some("http://astral.example.com".to_string()),
+            "ASTRAL_FINDER" => Some("0".to_string()),
             "DISCORD_SECRET" => Some(" ".to_string()),
             _ => good(name),
         })
@@ -227,8 +237,13 @@ mod tests {
         .unwrap()
         .to_string();
 
-        assert_eq!(wrong.lines().count(), 4, "{wrong}");
-        for name in ["ASTRAL_PORT", "ASTRAL_ADDRESS", "DISCORD_SECRET"] {
+        assert_eq!(wrong.lines().count(), 5, "{wrong}");
+        for name in [
+            "ASTRAL_PORT",
+            "ASTRAL_FINDER",
+            "ASTRAL_ADDRESS",
+            "DISCORD_SECRET",
+        ] {
             assert!(wrong.contains(name), "{wrong}");
         }
     }

@@ -33,7 +33,8 @@ pub async fn connect(
             astral.news.about(me);
             let out = Arc::new(Out::default());
             let name = session.person.name.clone();
-            out.sure(text(&FromAstral::Hello { name }));
+            let finder = astral.finder;
+            out.sure(text(&FromAstral::Hello { name, finder }));
             let mut programs = Line::new(session.person.clone(), out.clone());
             let (sends, hears) = line.split();
             let plays = Plays::default();
@@ -47,6 +48,7 @@ pub async fn connect(
                 () = until_signed_out(&session, &astral) => None,
             };
             astral.news.forget(me, &out);
+            astral.leave(me, &out, None).await;
             let left = astral.lobbies.hang_up(programs).await;
             drop(here);
             astral.news.about(me);
@@ -129,9 +131,13 @@ async fn hear(
             Ok(ToAstral::Friends) if !told => {
                 told = true;
                 astral.watch(me, out).await?;
+                astral.show_waiting(me, out).await;
             }
             Ok(ToAstral::Do { ask, what }) => asks.does(out, ask, what),
             Ok(ToAstral::LookUp { ask, what }) => asks.looks(out, ask, what),
+            Ok(ToAstral::Straight { friend, spot }) => {
+                astral.straight(me, friend, spot, out).await?;
+            }
             Ok(said) => {
                 astral.lobbies.hear(programs, said).await?;
                 plays.set(programs.plays());
