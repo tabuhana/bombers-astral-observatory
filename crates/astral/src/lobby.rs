@@ -139,6 +139,14 @@ impl Lobby {
         Ok(())
     }
 
+    /// A declined one stays, or it could be sent again and again.
+    pub fn take_back(&mut self, by: &str, person: &str) -> Result<(), Why> {
+        let asked = self.asked(person).filter(|asked| asked.by.id == by);
+        asked.ok_or(Why::NotThere)?;
+        self.invites.retain(|asked| asked.person.id != person);
+        Ok(())
+    }
+
     pub fn is_host(&self, person: &str, number: u64) -> Result<(), Why> {
         let is = self.host == person && self.number == number;
         is.then_some(()).ok_or(Why::NotHost)
@@ -459,6 +467,22 @@ mod tests {
         come(&mut lobby, "kafei");
         lobby.leave("anju").unwrap();
         assert!(lobby.is_over());
+    }
+
+    #[test]
+    fn only_whoever_sent_an_invite_takes_it_back() {
+        let mut lobby = lobby(3, true);
+        come(&mut lobby, "kafei");
+        lobby.invite(&person("anju"), person("cremia"), 0).unwrap();
+        assert_eq!(lobby.take_back("kafei", "cremia"), Err(Why::NotThere));
+        lobby.take_back("anju", "cremia").unwrap();
+        assert_eq!(join(&mut lobby, "cremia"), Err(Why::NotThere));
+
+        lobby.invite(&person("anju"), person("cremia"), 0).unwrap();
+        lobby.decline("cremia").unwrap();
+        assert_eq!(lobby.take_back("anju", "cremia"), Err(Why::NotThere));
+        lobby.invite(&person("anju"), person("cremia"), 0).unwrap();
+        assert_eq!(lobby.asked("cremia"), None);
     }
 
     #[test]

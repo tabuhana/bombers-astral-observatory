@@ -36,7 +36,7 @@ pub use library::{
 };
 pub use lobbies::{
     End, Heard, Host, InLobby, Invite, Invited, LARGEST_KEPT, LARGEST_PLACE, LARGEST_SAID, Lobby,
-    MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, To, ToAstral, Why,
+    MOST_SEATS, Make, Member, Play, SEAT_WAITS, Say, SentInvite, To, ToAstral, Why,
 };
 pub use messages::{
     Attached, Chat, Do, LONGEST_MESSAGE, LookUp, MESSAGE_FILES, MESSAGE_PICTURES, MOST_EMOJI,

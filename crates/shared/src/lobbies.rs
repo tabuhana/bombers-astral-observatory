@@ -34,6 +34,11 @@ pub enum Play {
     Invite {
         friend: String,
     },
+    /// An invite of theirs that wasn't answered yet, from whatever program.
+    TakeBack {
+        lobby: String,
+        friend: String,
+    },
     /// The host only. Whoever sits there takes the seat this leaves.
     Seat {
         host: u64,
@@ -71,6 +76,7 @@ impl Play {
             Self::Join { .. } => "join",
             Self::Decline { .. } => "decline",
             Self::Invite { .. } => "invite",
+            Self::TakeBack { .. } => "take-back",
             Self::Seat { .. } => "seat",
             Self::Running { .. } => "running",
             Self::Say(_) => "say",
@@ -145,6 +151,9 @@ pub enum Heard {
     Yours {
         invites: Vec<Invite>,
         lobbies: Vec<InLobby>,
+        /// The invites they sent, until someone comes in or the time is over.
+        #[serde(default)]
+        sent: Vec<SentInvite>,
     },
     /// The whole of it, at every change.
     Lobby(Lobby),
@@ -226,6 +235,21 @@ pub struct Invite {
     pub name: String,
     /// The names of those in it whom the reader blocked.
     pub blocked: Vec<String>,
+    /// When it runs out, in seconds since 1970.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentInvite {
+    pub lobby: String,
+    pub game: String,
+    pub version: String,
+    /// The friend who is asked.
+    pub to: String,
+    pub name: String,
+    pub until: i64,
+    pub declined: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -334,6 +358,13 @@ mod tests {
         };
         is(Play::Watch, r#"{"do":"watch"}"#);
         is(
+            Play::TakeBack {
+                lobby: "one".to_string(),
+                friend: "kafei".to_string(),
+            },
+            r#"{"do":"take-back","lobby":"one","friend":"kafei"}"#,
+        );
+        is(
             Play::Say(say(To::One("anju".to_string()), Some(3))),
             r#"{"do":"say","to":{"one":"anju"},"host":3,"what":"e2"}"#,
         );
@@ -358,6 +389,14 @@ mod tests {
             r#"{"says":"line","connected":true}"#,
         );
         is(Heard::Behind, r#"{"says":"behind"}"#);
+        // As an Astral from before says it.
+        let yours = r#"{"says":"yours","invites":[],"lobbies":[]}"#;
+        let empty = Heard::Yours {
+            invites: Vec::new(),
+            lobbies: Vec::new(),
+            sent: Vec::new(),
+        };
+        assert_eq!(serde_json::from_str::<Heard>(yours).unwrap(), empty);
         is(
             Heard::No {
                 to: "join".to_string(),

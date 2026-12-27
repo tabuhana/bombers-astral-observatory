@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use shared::{
     End, Heard, InLobby, Invite, LARGEST_KEPT, LARGEST_PLACE, LARGEST_SAID, Make, Play, Say,
-    ToAstral, Why,
+    SentInvite, ToAstral, Why,
 };
 use tokio::sync::{Mutex as Turns, OnceCell, OwnedMutexGuard};
 use ulid::Ulid;
@@ -25,6 +25,7 @@ type Turn = OwnedMutexGuard<Room>;
 
 pub struct Lobbies {
     store: Store,
+    waits: Waits,
     /// Another one every time Astral starts.
     run: String,
     rooms: OnceCell<Mutex<Rooms>>,
@@ -94,9 +95,10 @@ impl Line {
 }
 
 impl Lobbies {
-    pub fn new(store: Store) -> Self {
+    pub fn new(store: Store, waits: Waits) -> Self {
         Self {
             store,
+            waits,
             run: Ulid::generate().to_string(),
             rooms: OnceCell::new(),
             watching: Mutex::default(),
@@ -194,6 +196,11 @@ impl Lobbies {
                 self.change(room, |lobby| lobby.invite(&line.person, friend, now))
                     .await
             }
+            Play::TakeBack { lobby, friend } => {
+                let room = self.room(&lobby).await?.ok_or(Why::NotThere)?;
+                self.change(room, |lobby| lobby.take_back(&line.person.id, &friend))
+                    .await
+            }
             Play::Seat { host, who, seat } => {
                 let room = self.seated(line, talk).await?;
                 self.change(room, |lobby| {
@@ -262,7 +269,7 @@ impl Lobbies {
             return Err(Why::NotUnderstood.into());
         }
         self.nowhere_yet(line, talk).await?;
-        if self.of(&line.person.id).await?.1.len() >= MOST_LOBBIES {
+        if self.of(&line.person.id).await?.lobbies.len() >= MOST_LOBBIES {
             return Err(Why::TooMuch.into());
         }
         let id = Ulid::generate().to_string();
@@ -444,16 +451,32 @@ impl Lobbies {
         Ok(())
     }
 
-    /// Tells whoever is watching for them what they're asked to and what they're in.
+    /// Tells whoever is watching for them what they're asked to, what they're in, and whom they asked.
     pub async fn yours(&self, person: &str) -> anyhow::Result<()> {
         let _turn = self.telling.lock().await;
         let hearers = self.watching().get(person).cloned().unwrap_or_default();
         if hearers.is_empty() {
             return Ok(());
         }
-        let (asked, lobbies) = self.of(person).await?;
+        let of = self.of(person).await?;
+        let mut sent = Vec::new();
+        for (asked, lobby) in of.sent {
+            let friend = self.store.friend(person.to_string(), asked.person.id);
+            let Some(friend) = friend.await? else {
+                continue;
+            };
+            sent.push(SentInvite {
+                lobby: lobby.lobby,
+                game: lobby.game,
+                version: lobby.version,
+                to: friend.id,
+                name: friend.name,
+                until: asked.since + self.waits.invite,
+                declined: asked.declined,
+            });
+        }
         let mut invites = Vec::new();
-        for (asked, lobby, people) in asked {
+        for (asked, lobby, people) in of.asked {
             let friend = self.store.friend(person.to_string(), asked.by.id);
             // Whoever isn't a friend any more can't ask them anything.
             let Some(friend) = friend.await? else {
@@ -467,21 +490,23 @@ impl Lobbies {
                 from: friend.id,
                 name: friend.name,
                 blocked: blocked.await?.into_iter().map(|one| one.name).collect(),
+                until: Some(asked.since + self.waits.invite),
             });
         }
         for hearer in hearers {
             hearer.tell(Heard::Yours {
                 invites: invites.clone(),
-                lobbies: lobbies.clone(),
+                lobbies: of.lobbies.clone(),
+                sent: sent.clone(),
             });
         }
         Ok(())
     }
 
-    async fn of(&self, person: &str) -> anyhow::Result<(Vec<Open>, Vec<InLobby>)> {
+    async fn of(&self, person: &str) -> anyhow::Result<Theirs> {
         let mut rooms: Vec<_> = self.rooms().await?.clone().into_iter().collect();
         rooms.sort_by(|(one, _), (other, _)| one.cmp(other));
-        let (mut asked, mut lobbies) = (Vec::new(), Vec::new());
+        let mut of = Theirs::default();
         for (_, room) in rooms {
             let room = room.lock().await;
             let lobby = &room.lobby;
@@ -489,32 +514,36 @@ impl Lobbies {
                 continue;
             }
             if lobby.sitting(person).is_some() {
-                lobbies.push(lobby.in_short());
+                of.lobbies.push(lobby.in_short());
+                let sent = lobby.invites.iter().filter(|asked| asked.by.id == person);
+                of.sent
+                    .extend(sent.map(|asked| (asked.clone(), lobby.in_short())));
             } else if let Some(theirs) = lobby.asked(person) {
                 let people = lobby.people.iter().map(|one| one.person.clone());
-                asked.push((theirs.clone(), lobby.in_short(), people.collect()));
+                of.asked
+                    .push((theirs.clone(), lobby.in_short(), people.collect()));
             }
         }
-        Ok((asked, lobbies))
+        Ok(of)
     }
 
     /// One step of the clock, for every lobby whatever happens to another.
-    async fn time_passes(&self, waits: Waits) -> anyhow::Result<()> {
+    async fn time_passes(&self) -> anyhow::Result<()> {
         let rooms: Vec<_> = self.rooms().await?.keys().cloned().collect();
         let mut went = Ok(());
         for room in rooms {
-            went = self.time_passes_in(&room, waits).await.and(went);
+            went = self.time_passes_in(&room).await.and(went);
         }
         went
     }
 
     /// Seats and invites run out, hosts change, and the match goes to disk.
-    async fn time_passes_in(&self, lobby: &str, waits: Waits) -> anyhow::Result<()> {
+    async fn time_passes_in(&self, lobby: &str) -> anyhow::Result<()> {
         let Some(mut room) = self.room(lobby).await? else {
             return Ok(());
         };
         let mut next = room.lobby.clone();
-        next.time_passes(now()?, waits);
+        next.time_passes(now()?, self.waits);
         if next != room.lobby {
             let told = self.settle(&mut room, next, None).await?;
             room.show();
@@ -579,6 +608,14 @@ fn new_chair() -> String {
     Ulid::generate().to_string()
 }
 
+/// What one person has to do with lobbies.
+#[derive(Default)]
+struct Theirs {
+    asked: Vec<Open>,
+    sent: Vec<(Asked, InLobby)>,
+    lobbies: Vec<InLobby>,
+}
+
 /// An invite, the lobby it's to, and who is in there.
 type Open = (Asked, InLobby, Vec<Person>);
 
@@ -593,7 +630,7 @@ fn listed(lobby: &Lobby) -> (InLobby, Vec<&str>, Vec<(&str, bool)>) {
 /// Keeps the clock of every lobby, for as long as Astral runs.
 pub async fn keep_lobbies(astral: Arc<Astral>) {
     loop {
-        if let Err(error) = astral.lobbies.time_passes(astral.pace.waits).await {
+        if let Err(error) = astral.lobbies.time_passes().await {
             eprintln!("lobbies: {error:#}");
         }
         tokio::time::sleep(astral.pace.tick.max(Duration::from_millis(10))).await;

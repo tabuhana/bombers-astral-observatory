@@ -110,11 +110,12 @@ impl Default for Pace {
 
 impl Astral {
     pub fn new(store: Store, places: Places, discord: Discord) -> Self {
+        let pace = Pace::default();
         Self {
             places,
             pictures: Pictures::new(None),
             library: Library::new(None),
-            lobbies: Lobbies::new(store.clone()),
+            lobbies: Lobbies::new(store.clone(), pace.waits),
             news: News::default(),
             messages: Messages::new(None),
             joined: Joined::default(),
@@ -125,7 +126,7 @@ impl Astral {
             leaving: OneUse::new(AT_DISCORD),
             waiting: OneUse::new(FOR_CUP),
             limit: Limit::new(CALLS_A_MINUTE),
-            pace: Pace::default(),
+            pace,
         }
     }
 
@@ -152,7 +153,12 @@ impl Astral {
     }
 
     pub fn with_pace(self, pace: Pace) -> Self {
-        Self { pace, ..self }
+        let lobbies = Lobbies::new(self.store.clone(), pace.waits);
+        Self {
+            pace,
+            lobbies,
+            ..self
+        }
     }
 
     pub fn with_limit(self, limit: Limit) -> Self {

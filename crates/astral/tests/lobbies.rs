@@ -12,7 +12,7 @@ use reqwest::{Client, StatusCode};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{
     ADMIN, CONNECT, Change, Decide, Device, End, FRIENDS, Friends, FromAstral, Heard, Invite, Kind,
-    LARGEST_SAID, Lobby, Make, Play, SPACE, Say, Space, To, ToAstral, Why,
+    LARGEST_SAID, Lobby, Make, Play, SPACE, Say, SentInvite, Space, To, ToAstral, Why,
 };
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::JoinHandle;
@@ -227,6 +227,15 @@ impl Line {
         self.heard(found).await
     }
 
+    /// The invites they sent, once it looks like this.
+    async fn sent(&mut self, like: impl Fn(&[SentInvite]) -> bool) -> Vec<SentInvite> {
+        let found = |heard: &Heard| match heard {
+            Heard::Yours { sent, .. } if like(sent) => Some(sent.clone()),
+            _ => None,
+        };
+        self.heard(found).await
+    }
+
     async fn makes(&mut self, seats: u8, moves: bool) -> Place {
         self.play(Play::Make(Make {
             game: GAME.to_string(),
@@ -351,6 +360,55 @@ async fn only_an_invite_from_a_friend_lets_anyone_in() {
     assert_eq!(lobby.people.len(), 1);
     other.tries(&place.lobby).await;
     assert_eq!(other.no().await, Why::NotThere);
+}
+
+#[tokio::test]
+async fn an_invite_is_seen_by_both_and_can_be_taken_back() {
+    let fake = Fake::start_with(fast).await;
+    let mut two = two(&fake, 4, true).await;
+    let cremia = Someone::new(&fake, "Cremia").await;
+    two.anju.befriend(&fake, &cremia).await;
+    // As Bombers does it: a program that only watches, in no lobby itself.
+    let (mut watches, mut asked) = (two.anju.on(&fake).await, cremia.on(&fake).await);
+    watches.play(Play::Watch).await;
+    asked.play(Play::Watch).await;
+    assert!(watches.sent(|_| true).await.is_empty());
+    assert!(asked.invites().await.is_empty());
+
+    two.hosts.invites_in(&cremia).await;
+    let sent = watches.sent(|sent| !sent.is_empty()).await;
+    let invite = asked.invites().await.remove(0);
+    assert_eq!(
+        (sent[0].to.as_str(), sent[0].name.as_str()),
+        (cremia.id.as_str(), "Cremia")
+    );
+    assert_eq!(Some(sent[0].until), invite.until);
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+    assert!((now + 1..=now + 60).contains(&sent[0].until));
+
+    let take_back = Play::TakeBack {
+        lobby: invite.lobby.clone(),
+        friend: cremia.id.clone(),
+    };
+    // Kafei is in there too, but it isn't theirs.
+    two.plays.play(take_back.clone()).await;
+    assert_eq!(two.plays.no().await, Why::NotThere);
+    watches.play(take_back.clone()).await;
+    assert!(asked.invites().await.is_empty());
+    watches.sent(|sent| sent.is_empty()).await;
+    asked.tries(&invite.lobby).await;
+    assert_eq!(asked.no().await, Why::NotThere);
+
+    let friend = cremia.id.clone();
+    two.hosts.play(Play::Invite { friend }).await;
+    assert_eq!(asked.invites().await.len(), 1);
+    let lobby = invite.lobby;
+    asked.play(Play::Decline { lobby }).await;
+    watches
+        .sent(|sent| sent.first().is_some_and(|one| one.declined))
+        .await;
+    watches.play(take_back).await;
+    assert_eq!(watches.no().await, Why::NotThere);
 }
 
 #[tokio::test]
