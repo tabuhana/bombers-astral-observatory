@@ -27,6 +27,9 @@ enum Command {
         /// Only when already signed in, so no browser ever opens
         #[arg(long, hide = true, requires = "lines")]
         signed_in: bool,
+        /// Goes off by itself when the program with this number ends
+        #[arg(long, hide = true, requires = "lines")]
+        with: Option<u32>,
     },
     /// Disconnect. You stay signed in
     Off,
@@ -144,7 +147,10 @@ enum Command {
     Keys,
     /// What `cup on` leaves running
     #[command(hide = true)]
-    Stay,
+    Stay {
+        #[arg(long)]
+        with: Option<u32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -242,9 +248,10 @@ async fn run(command: Command) -> Result<()> {
         Command::On {
             lines: true,
             signed_in,
+            with,
         } => {
             let on = cup
-                .on_in_lines(BufReader::new(stdin()), &print, !signed_in)
+                .on_in_lines(BufReader::new(stdin()), &print, !signed_in, with)
                 .await;
             // Whoever is reading what's typed would hold up a usual end.
             std::process::exit(i32::from(!on));
@@ -313,7 +320,7 @@ async fn run(command: Command) -> Result<()> {
         Command::Remove(who) => cup.act(Act::Remove, &who.name.join(" ")).await?,
         Command::Block(who) => cup.act(Act::Block, &who.name.join(" ")).await?,
         Command::Unblock(who) => cup.act(Act::Unblock, &who.name.join(" ")).await?,
-        Command::Stay => return stay(&cup.home).await,
+        Command::Stay { with } => return stay(&cup.home, with).await,
         Command::Get { .. } | Command::Keys => unreachable!("done before"),
     };
     println!("{said}");

@@ -35,6 +35,9 @@ zip.workspace = true
 windows.workspace = true
 windows-sys.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 astral = { path = "../astral" }
 axum.workspace = true
@@ -48,8 +51,8 @@ name = "table"
 harness = false
 test = false
 
-# The workspace's, except that `inherit.rs` and `device.rs` each ask Windows for one
-# thing Rust can't.
+# The workspace's, except that `inherit.rs`, `device.rs` and `beside.rs` each ask Windows
+# for one thing Rust can't.
 [lints.rust]
 unsafe_code = "deny"
 

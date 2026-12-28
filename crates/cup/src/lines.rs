@@ -73,12 +73,13 @@ impl Guest for Screen<'_> {
 
 impl Cup {
     /// Whether it's on. Stops as soon as `hears` ends. Without `signs_in` it never opens
-    /// a browser.
+    /// a browser. `with` is the program it goes off with.
     pub async fn on_in_lines(
         &self,
         hears: impl AsyncBufRead + Unpin,
         says: &dyn Fn(String),
         signs_in: bool,
+        with: Option<u32>,
     ) -> bool {
         let (sends, picks) = unbounded_channel();
         let picks = Mutex::new(picks);
@@ -88,7 +89,7 @@ impl Cup {
             picks,
         };
         let went = tokio::select! {
-            went = self.on_with(&screen) => went,
+            went = self.on_with(&screen, with) => went,
             () = pass_on(hears, sends) => return false,
         };
         match &went {

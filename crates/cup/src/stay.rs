@@ -1,6 +1,7 @@
 //! The part of `cup` that stays on after the command is done. Only it ever
 //! connects, so no other command can turn `cup` on by itself.
 
+use std::future::pending;
 use std::io::Write;
 use std::pin::pin;
 use std::process::Stdio;
@@ -15,6 +16,7 @@ use tokio::process::Command;
 use tokio::time::{sleep, timeout};
 
 use crate::astral::Astral;
+use crate::beside::Beside;
 use crate::line::Line;
 use crate::local::{self, Answer};
 use crate::on::NotOn;
@@ -47,7 +49,7 @@ pub enum Began {
 }
 
 /// Leaves a `cup` running behind this one, and says how it began.
-pub async fn start(cup: &Cup, key: &str) -> Result<Began> {
+pub async fn start(cup: &Cup, key: &str, with: Option<&Beside>) -> Result<Began> {
     inherit::nothing();
     let mut command = Command::new(&cup.program);
     command
@@ -58,6 +60,9 @@ pub async fn start(cup: &Cup, key: &str) -> Result<Began> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(with) = with {
+        command.arg("--with").arg(with.number.to_string());
+    }
     apart(&mut command);
     let mut stay = command.spawn().context("cup couldn't start")?;
 
@@ -84,10 +89,18 @@ fn apart(command: &mut Command) {
     command.process_group(0);
 }
 
-pub async fn stay(home: &Home) -> Result<()> {
+/// With a program's number it goes off by itself when that one ends.
+pub async fn stay(home: &Home, with: Option<u32>) -> Result<()> {
     let mut key = String::new();
     std::io::stdin().read_line(&mut key)?;
     let key = key.trim();
+    let beside = match with.map(Beside::open).transpose() {
+        Ok(beside) => beside,
+        Err(error) => {
+            let why = format!("{error:#}");
+            return report(&Began::Failed { why });
+        }
+    };
     let Some(lock) = home.claim()? else {
         return report(&Began::Already);
     };
@@ -110,16 +123,31 @@ pub async fn stay(home: &Home) -> Result<()> {
     let now = Mutex::new(Answer::On {
         name,
         connected: true,
+        with,
     });
     let programs = Arc::new(Programs::new(&home.folder));
     line.is_there(&programs);
     let mut line = pin!(keep(home, key, line, &now, &programs));
+    let alone = async {
+        match beside {
+            Some(beside) => beside.ended().await,
+            None => pending().await,
+        }
+        if !goes_with_another(&now) {
+            pending().await
+        }
+    };
+    let mut is_refused = false;
     let off = tokio::select! {
         off = local::answer(door, &now, &astral, &programs) => Some(off?),
-        () = &mut line => None,
+        () = alone => None,
+        () = &mut line => {
+            is_refused = true;
+            None
+        }
         () = programs.screens.upload(&astral) => None,
     };
-    if off.is_some() {
+    if !is_refused {
         let goodbye = timeout(GOODBYE, programs.calls.off());
         tokio::select! {
             _ = goodbye => {}
@@ -174,6 +202,11 @@ async fn keep(home: &Home, key: &str, mut line: Line, now: &Mutex<Answer>, progr
         connected_is(true, now);
         line.is_there(programs);
     }
+}
+
+fn goes_with_another(now: &Mutex<Answer>) -> bool {
+    let now = now.lock().unwrap_or_else(PoisonError::into_inner);
+    matches!(*now, Answer::On { with: Some(_), .. })
 }
 
 fn connected_is(is: bool, now: &Mutex<Answer>) {

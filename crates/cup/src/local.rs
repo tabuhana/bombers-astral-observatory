@@ -43,6 +43,8 @@ const WAIT_FOR_FILE: Duration = Duration::from_secs(605);
 pub enum Ask {
     Who,
     Off,
+    /// It no longer goes off with the program it was turned on for. Answered like `Who`.
+    LetGo,
     Friends,
     Change(Change),
     Status(Status),
@@ -107,6 +109,9 @@ pub enum Answer {
     On {
         name: String,
         connected: bool,
+        /// The program it goes off with.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        with: Option<u32>,
     },
     Off,
     Friends(Friends),
@@ -246,11 +251,24 @@ pub async fn ask(home: &Home, ask: &Ask) -> Result<Option<Answer>> {
     let Some(talk) = reach(home).await? else {
         return Ok(None);
     };
-    timeout(ask.wait(), async {
+    let answer = timeout(ask.wait(), async {
         say(&talk, ask).await?;
         hear(&talk).await
-    })
-    .await?
+    });
+    match answer.await? {
+        Err(error) if error.downcast_ref().is_some_and(is_gone) => Ok(None),
+        answer => answer,
+    }
+}
+
+/// It went off while it was asked.
+fn is_gone(error: &Error) -> bool {
+    // What Windows says when the other side let go, which Rust has no word for.
+    const PIPE_NOT_CONNECTED: i32 = 233;
+    matches!(
+        error.kind(),
+        ErrorKind::BrokenPipe | ErrorKind::ConnectionReset | ErrorKind::NotConnected
+    ) || cfg!(windows) && error.raw_os_error() == Some(PIPE_NOT_CONNECTED)
 }
 
 fn nobody(error: &Error) -> bool {
@@ -301,8 +319,14 @@ pub async fn answer(
                     programs.screens.close(number);
                 });
             }
-            Some(Ask::Who) => {
-                let now = now.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            Some(ask @ (Ask::Who | Ask::LetGo)) => {
+                let now = {
+                    let mut now = now.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let (Ask::LetGo, Answer::On { with, .. }) = (ask, &mut *now) {
+                        *with = None;
+                    }
+                    now.clone()
+                };
                 // Whoever asked may have left already.
                 let _ = say(&talk, &now).await;
             }

@@ -1,14 +1,20 @@
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 use tokio::task::spawn_blocking;
+use tokio::time::{Instant, sleep};
 
+use crate::beside::Beside;
 use crate::local::{Answer, Ask, ask};
 use crate::name::Typed;
 use crate::stay::{Began, start};
 use crate::{Cup, Keys};
+
+const LONGEST_GOODBYE: Duration = Duration::from_secs(5);
+const AGAIN: Duration = Duration::from_millis(100);
 
 /// `cup` is on.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +38,8 @@ pub enum How {
 pub enum NotOn {
     /// Signing in is needed first, and wasn't allowed.
     SignedOut,
+    /// The same for someone who did before, and Astral doesn't know it any more.
+    RanOut,
     /// Nobody signed in for ten minutes.
     Nobody,
     TurnedDown,
@@ -42,6 +50,7 @@ impl fmt::Display for NotOn {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::SignedOut => "You aren't signed in",
+            Self::RanOut => "Your sign-in has run out",
             Self::Nobody => "Nobody signed in",
             Self::TurnedDown => "Signing in didn't work",
             Self::NoAstral => "Astral can't be reached",
@@ -65,14 +74,18 @@ pub(crate) trait Guest {
 impl Cup {
     /// Turns `cup` on, signing in first when that's needed. Says how it went.
     pub async fn on(&self) -> Result<String> {
-        let On { name, how } = self.on_with(&Typed(self)).await.map_err(|error| {
-            match error.downcast_ref::<NotOn>() {
-                Some(not @ (NotOn::Nobody | NotOn::TurnedDown)) => {
-                    anyhow!("{not}. Type cup on to try again.")
+        let On { name, how } =
+            self.on_with(&Typed(self), None).await.map_err(|error| {
+                match error.downcast_ref::<NotOn>() {
+                    Some(not @ (NotOn::Nobody | NotOn::TurnedDown)) => {
+                        anyhow!("{not}. Type cup on to try again.")
+                    }
+                    _ => error,
                 }
-                _ => error,
-            }
-        })?;
+            })?;
+        if matches!(how, How::Already | How::Trying) {
+            self.stays().await?;
+        }
         Ok(match how {
             How::New => format!("Welcome to Bombers, {name}!"),
             How::Back => format!("Welcome back, {name}!"),
@@ -81,28 +94,43 @@ impl Cup {
         })
     }
 
-    pub(crate) async fn on_with(&self, guest: &impl Guest) -> Result<On> {
+    /// Whoever types `cup on` means for it to stay on, also when Bombers turned it on.
+    async fn stays(&self) -> Result<()> {
+        let on = ask(&self.home, &Ask::Who).await?;
+        if matches!(on, Some(Answer::On { with: Some(_), .. })) {
+            ask(&self.home, &Ask::LetGo).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn on_with(&self, guest: &impl Guest, with: Option<u32>) -> Result<On> {
         if let Some(on) = self.already().await? {
             return Ok(on);
         }
-        if let Some(key) = self.keys(|keys| keys.load()).await?
-            && let Some(on) = self.begin(&key, How::Back).await?
+        let with = with.map(Beside::open).transpose()?;
+        let with = with.as_ref();
+        let key = self.keys(|keys| keys.load()).await?;
+        if let Some(key) = &key
+            && let Some(on) = self.begin(key, How::Back, with).await?
         {
             return Ok(on);
         }
         if !guest.is_there() {
-            bail!(NotOn::SignedOut);
+            bail!(key.map_or(NotOn::SignedOut, |_| NotOn::RanOut));
         }
         let (key, new) = self.sign_in(guest).await?;
         let save = key.clone();
         self.keys(move |keys| keys.save(&save)).await?;
         let how = if new { How::New } else { How::Back };
-        let on = self.begin(&key, how).await?;
+        let on = self.begin(&key, how, with).await?;
         on.context("Astral didn't accept the sign-in it just gave")
     }
 
     async fn already(&self) -> Result<Option<On>> {
-        let Some(Answer::On { name, connected }) = ask(&self.home, &Ask::Who).await? else {
+        let Some(Answer::On {
+            name, connected, ..
+        }) = ask(&self.home, &Ask::Who).await?
+        else {
             return Ok(None);
         };
         let how = if connected { How::Already } else { How::Trying };
@@ -110,16 +138,24 @@ impl Cup {
     }
 
     /// None when Astral doesn't accept the key.
-    async fn begin(&self, key: &str, how: How) -> Result<Option<On>> {
-        match start(self, key).await? {
-            Began::On { name } => Ok(Some(On { name, how })),
-            Began::Already => {
-                let on = self.already().await?;
-                Ok(Some(on.context("cup is being turned on already")?))
-            }
-            Began::Refused => Ok(None),
-            Began::Away { why } => Err(anyhow!(why).context(NotOn::NoAstral)),
-            Began::Failed { why } => bail!("{why}"),
+    async fn begin(&self, key: &str, how: How, with: Option<&Beside>) -> Result<Option<On>> {
+        let give_up = Instant::now() + LONGEST_GOODBYE;
+        loop {
+            return match start(self, key, with).await? {
+                Began::On { name } => Ok(Some(On { name, how })),
+                Began::Already => match self.already().await? {
+                    Some(on) => Ok(Some(on)),
+                    // One that is just going off, or on.
+                    None if Instant::now() < give_up => {
+                        sleep(AGAIN).await;
+                        continue;
+                    }
+                    None => bail!("cup is being turned on already"),
+                },
+                Began::Refused => Ok(None),
+                Began::Away { why } => Err(anyhow!(why).context(NotOn::NoAstral)),
+                Began::Failed { why } => bail!("{why}"),
+            };
         }
     }
 

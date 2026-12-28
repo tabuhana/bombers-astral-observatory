@@ -2,6 +2,7 @@
 
 mod admin;
 mod astral;
+mod beside;
 mod browser;
 mod calls;
 mod device;

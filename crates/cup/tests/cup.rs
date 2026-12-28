@@ -6,7 +6,7 @@ mod fake;
 
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -1047,16 +1047,21 @@ async fn a_screen_hears_of_friends_and_of_the_line() {
 /// What a screen is told while `cup` turns on, and whether it did. It answers each
 /// question with the next of `picks`, and closes when there is none.
 async fn signs_in(computer: &Computer, picks: &[Value]) -> (Vec<Value>, bool) {
-    turns_on_for(computer, picks, true).await
+    turns_on_for(computer, picks, true, None).await
 }
 
-async fn turns_on_for(computer: &Computer, picks: &[Value], signs_in: bool) -> (Vec<Value>, bool) {
+async fn turns_on_for(
+    computer: &Computer,
+    picks: &[Value],
+    signs_in: bool,
+    with: Option<u32>,
+) -> (Vec<Value>, bool) {
     let (mut types, hears) = duplex(1024);
     let (sends, mut told) = tokio::sync::mpsc::unbounded_channel();
     let says = move |line: String| sends.send(line).unwrap();
     let cup = computer.cup.clone();
     let on = async move {
-        cup.on_in_lines(BufReader::new(hears), &says, signs_in)
+        cup.on_in_lines(BufReader::new(hears), &says, signs_in, with)
             .await
     };
     let screen = async move {
@@ -1088,7 +1093,13 @@ async fn signing_in_from_a_screen() {
     let computer = Computer::new(&fake.url(""));
     let out = json!({"now": "not", "why": "signed-out", "text": "You aren't signed in."});
     assert_eq!(
-        turns_on_for(&computer, &[], false).await,
+        turns_on_for(&computer, &[], false, None).await,
+        (vec![out], false)
+    );
+    computer.keys.save("old").unwrap();
+    let out = json!({"now": "not", "why": "ran-out", "text": "Your sign-in has run out."});
+    assert_eq!(
+        turns_on_for(&computer, &[], false, None).await,
         (vec![out], false)
     );
     let (told, on) = signs_in(&computer, &[]).await;
@@ -1119,8 +1130,124 @@ async fn signing_in_from_a_screen() {
     let already = [json!({"now": "on", "name": "Innkeeper", "new": false})];
     assert_eq!(signs_in(&computer, &[]).await, (already.to_vec(), true));
     computer.off().await;
-    let quiet = turns_on_for(&computer, &[], false).await;
+    let quiet = turns_on_for(&computer, &[], false, None).await;
     assert_eq!(quiet, (already.to_vec(), true));
+}
+
+/// Stands in for Bombers: a program that is open until it's ended.
+struct Open(Child);
+
+impl Open {
+    fn new() -> Self {
+        // It waits for a key that never comes.
+        let mut program = Command::new(env!("CARGO_BIN_EXE_cup"));
+        program.arg("stay").stdin(Stdio::piped());
+        Self(
+            program
+                .env("CUP_HOME", std::env::temp_dir())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    /// As if it crashed.
+    fn end(&mut self) {
+        self.0.kill().unwrap();
+        self.0.wait().unwrap();
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+async fn goes_with(computer: &Computer) -> Option<u32> {
+    match computer.is().await {
+        Some(Answer::On { with, .. }) => with,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn it_goes_off_with_the_program_it_was_turned_on_for() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    computer.on().await;
+    computer.off().await;
+    let on = vec![json!({"now": "on", "name": "Anju", "new": false})];
+
+    let (mut bombers, other) = (Open::new(), Open::new());
+    let id = bombers.0.id();
+    for with in [id, other.0.id()] {
+        let went = turns_on_for(&computer, &[], false, Some(with)).await;
+        assert_eq!(went, (on.clone(), true));
+        assert_eq!(goes_with(&computer).await, Some(id), "taken over");
+    }
+    for _ in 0..5 {
+        let mut screen = Screen::open(&computer.cup.home).await.unwrap().unwrap();
+        bombers.end();
+        while shows(&mut screen).await.is_some() {}
+
+        // Opened again before the last one has said its goodbye.
+        bombers = Open::new();
+        let id = bombers.0.id();
+        let went = turns_on_for(&computer, &[], false, Some(id)).await;
+        assert_eq!(went, (on.clone(), true));
+        assert_eq!(goes_with(&computer).await, Some(id));
+    }
+    bombers.end();
+    let sign = computer.cup.home.folder.join("cup.on");
+    let off = async {
+        while computer.is().await.is_some() || sign.exists() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(Duration::from_secs(5), off).await.unwrap();
+}
+
+#[tokio::test]
+async fn it_does_not_come_on_for_a_program_that_has_ended() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    computer.on().await;
+    computer.off().await;
+
+    let mut bombers = Open::new();
+    bombers.end();
+    let id = bombers.0.id();
+    let (told, on) = turns_on_for(&computer, &[], false, Some(id)).await;
+    assert!(!on);
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["why"], "failed", "{told:?}");
+    assert_eq!(computer.is().await, None);
+}
+
+#[tokio::test]
+async fn one_turned_on_by_hand_stays_when_bombers_closes() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    computer.on().await;
+
+    for by_hand_first in [true, false] {
+        let mut bombers = Open::new();
+        let id = Some(bombers.0.id());
+        assert!(turns_on_for(&computer, &[], false, id).await.1);
+        if !by_hand_first {
+            assert_eq!(goes_with(&computer).await, id);
+            assert!(turns_on_for(&computer, &[], false, None).await.1);
+            assert_eq!(goes_with(&computer).await, id, "only typing it does that");
+            let said = computer.on().await;
+            assert_eq!(said, "You're already connected, Anju.");
+        }
+        assert_eq!(goes_with(&computer).await, None);
+        bombers.end();
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(goes_with(&computer).await, None);
+        computer.off().await;
+    }
 }
 
 #[tokio::test]

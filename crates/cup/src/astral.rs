@@ -56,6 +56,7 @@ impl Astral {
         let profile = self.profile.clone();
         Ok(match ask {
             Ask::Who
+            | Ask::LetGo
             | Ask::Off
             | Ask::Play
             | Ask::Calls
