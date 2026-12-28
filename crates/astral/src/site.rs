@@ -173,6 +173,7 @@ mod tests {
 
     #[test]
     fn everything_in_the_page_is_of_a_known_kind_and_small() {
+        assert!(BUILT_IN.iter().any(|(name, _)| *name == FRONT));
         for (name, bytes) in BUILT_IN {
             assert_ne!(kind(name), "application/octet-stream", "{name}");
             assert!(bytes.len() < 1024 * 1024, "{name} is too big");

@@ -207,6 +207,7 @@ async fn with_discord_it_stays_only_when_that_is_ticked() {
         assert_eq!(browser.goes_to_discord(stay).await, "/");
         let me = browser.sees("me").await;
         assert_eq!(me["stays"], stays);
+        assert_eq!(me["device"]["name"], "Browser on Windows");
         assert_eq!(me["device"]["kind"], "browser");
         assert_eq!(browser.last_cookie().contains("Max-Age"), stays);
     }

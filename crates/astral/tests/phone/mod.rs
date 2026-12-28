@@ -164,7 +164,7 @@ impl<'a> Browser<'a> {
     }
 
     pub async fn up_to_the_way_back(&self, stay: &str) -> String {
-        let start = format!("sign-in?stay={stay}&name=Edge&kind=browser");
+        let start = format!("sign-in?stay={stay}&name=Browser+on+Windows&kind=browser");
         let there = next(&self.gets(&start).await);
         next(&self.http.get(there).send().await.unwrap())
     }

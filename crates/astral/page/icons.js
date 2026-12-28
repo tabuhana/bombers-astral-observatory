@@ -1,0 +1,21 @@
+// The Design Lead's, from docs/design/parts/phone.html: on a grid of 24, round ends.
+export const ICONS = {
+	camera: '<path d="M3.2 8.6A2.6 2.6 0 0 1 5.8 6h1.7l1.4-2.1h6.2L16.5 6h1.7a2.6 2.6 0 0 1 2.6 2.6v8.8a2.6 2.6 0 0 1-2.6 2.6H5.8a2.6 2.6 0 0 1-2.6-2.6z"/><circle cx="12" cy="12.6" r="3.7"/>',
+	mic: '<rect x="8.6" y="2.6" width="6.8" height="12.2" rx="3.4" fill="currentColor"/><path d="M5.2 11.2a6.8 6.8 0 0 0 13.6 0M12 18v3.4"/>',
+	send: '<path d="M12 19.4V5.2M5.6 11.4 12 5l6.4 6.4"/>',
+	lock: '<rect x="5.2" y="10.6" width="13.6" height="10" rx="2.6"/><path d="M8.2 10.6V7.8a3.8 3.8 0 0 1 7.6 0v2.8"/>',
+	trash: '<path d="M4.5 6.8h15M9.6 6.8V4.6h4.8v2.2M6.6 6.8l.9 12.4a1.6 1.6 0 0 0 1.6 1.4h5.8a1.6 1.6 0 0 0 1.6-1.4l.9-12.4M10.2 10.6v6M13.8 10.6v6"/>',
+	left: '<path d="m14.6 5.4-6.6 6.6 6.6 6.6"/>',
+	up: '<path d="m5.4 14.6 6.6-6.6 6.6 6.6"/>',
+	x: '<path d="M7 7l10 10M17 7 7 17" stroke-width="2.2"/>',
+	play: '<path d="M8.2 5.6v12.8a.8.8 0 0 0 1.2.7l10-6.4a.8.8 0 0 0 0-1.4l-10-6.4a.8.8 0 0 0-1.2.7z" fill="currentColor" stroke="none"/>',
+	pause: '<path d="M8.4 5.6v12.8M15.6 5.6v12.8" stroke-width="3.4"/>',
+	phone: '<rect x="6.6" y="2.6" width="10.8" height="18.8" rx="2.6"/><path d="M10.6 18.4h2.8"/>',
+	wait: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.2 2"/>',
+	has: '<circle cx="12" cy="12" r="8.6"/><path d="m8 12.2 2.8 2.8L16.2 9.4"/>',
+	offline: '<path d="M3.6 3.6l16.8 16.8M8.6 16.4a4.8 4.8 0 0 1 6.4-.2M5.2 12.9a9.6 9.6 0 0 1 4-2.4M18.8 12.9a9.6 9.6 0 0 0-2.2-1.7M2 9.4a14.4 14.4 0 0 1 4.3-2.6M22 9.4a14.4 14.4 0 0 0-10.6-3.6"/><circle cx="12" cy="19.8" r="1" fill="currentColor" stroke="none"/>',
+	undo: '<path d="M9 14.4 4.4 9.8 9 5.2"/><path d="M4.4 9.8h10.2a5.4 5.4 0 0 1 0 10.8h-3"/>',
+	out: '<path d="M14 4.6H6.6A1.6 1.6 0 0 0 5 6.2v11.6a1.6 1.6 0 0 0 1.6 1.6H14M10.4 12h10M16.8 8.4 20.4 12l-3.6 3.6"/>',
+	tick: '<path d="m5.6 12.6 4.2 4.2 8.6-9.4" stroke-width="2.8"/>',
+	discord: '<path d="M8.6 7.2a13 13 0 0 1 6.8 0M7.4 16.6a13 13 0 0 0 9.2 0M7.6 7.6C5.8 10 5 12.8 5.2 15.8c1 .9 2.2 1.5 3.4 1.9l.9-1.6M16.4 7.6c1.8 2.4 2.6 5.2 2.4 8.2-1 .9-2.2 1.5-3.4 1.9l-.9-1.6"/><circle cx="9.7" cy="12.6" r="1.2" fill="currentColor" stroke="none"/><circle cx="14.3" cy="12.6" r="1.2" fill="currentColor" stroke="none"/>',
+};
