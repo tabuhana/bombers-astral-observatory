@@ -740,12 +740,18 @@ async fn turns_on() {
     assert_eq!(cup.on().await.unwrap(), BACK);
 }
 
-/// The next that isn't about a chat.
+/// The next that isn't about a chat, a theme or a quick note.
 async fn shows(screen: &mut Screen) -> Option<News> {
     loop {
         let hear = timeout(Duration::from_secs(20), screen.hear());
         match hear.await.expect("heard nothing").unwrap() {
-            Some(News::Chats { .. } | News::Waiting { .. } | News::Direct { .. }) => {}
+            Some(
+                News::Chats { .. }
+                | News::Waiting { .. }
+                | News::Direct { .. }
+                | News::Themes(_)
+                | News::Notes { .. },
+            ) => {}
             said => return said,
         }
     }

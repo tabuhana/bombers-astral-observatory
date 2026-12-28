@@ -16,8 +16,9 @@ use tokio::time::{sleep, timeout};
 use crate::app::{Astral, Pace};
 use crate::lobbies::Line;
 use crate::messages::{self, Asks};
+use crate::pages::until_signed_out;
 use crate::room::{Out, text};
-use crate::store::{Person, Session};
+use crate::store::Session;
 
 const LONGEST: usize = 1024 * 1024;
 
@@ -40,14 +41,15 @@ pub async fn connect(
             let (sends, hears) = line.split();
             let plays = Plays::default();
             let (asks, asked) = messages::waiting();
-            let to = (&session.person, &out, asks);
+            let to = (&session, &out, asks);
+            let signed_out = astral.pages.listen();
             let over = Notify::new();
             let others = async {
                 tokio::select! {
                     // An error here is a line that broke, which is how most of them end.
                     _ = send(sends, &out, &plays, &astral.pace) => {}
                     () = messages::work(&astral, me, &out, asked) => {}
-                    () = until_signed_out(&session, &astral) => {}
+                    () = until_signed_out(&astral, &session.device, signed_out) => {}
                 }
                 over.notify_one();
             };
@@ -119,10 +121,11 @@ async fn send(
 async fn hear(
     mut line: SplitStream<WebSocket>,
     programs: &mut Line,
-    (person, out, asks): (&Person, &Arc<Out>, Asks),
+    (session, out, asks): (&Session, &Arc<Out>, Asks),
     (plays, over): (&Plays, &Notify),
     astral: &Arc<Astral>,
 ) -> Result<()> {
+    let person = &session.person;
     let me = person.id.as_str();
     let mut flow = Flow::new(Instant::now());
     let mut told = false;
@@ -155,7 +158,8 @@ async fn hear(
         match serde_json::from_str(&said) {
             Ok(ToAstral::Friends) if !told => {
                 told = true;
-                astral.watch(me, out).await?;
+                astral.watch(me, &session.device, out).await?;
+                astral.ask_for_digits(me, &session.device);
                 astral.show_waiting(me, out).await;
             }
             Ok(ToAstral::Do { ask, what }) => asks.does(out, ask, what),
@@ -171,16 +175,6 @@ async fn hear(
             Err(_) => {}
         }
         plays.set(programs.plays() || astral.calls.holds(me, out));
-    }
-}
-
-/// Being on counts as using the key.
-async fn until_signed_out(session: &Session, astral: &Astral) {
-    loop {
-        sleep(astral.pace.using).await;
-        if !matches!(astral.store.still_uses(session).await, Ok(true)) {
-            return;
-        }
     }
 }
 

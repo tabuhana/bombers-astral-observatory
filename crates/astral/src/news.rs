@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
-use shared::{Friends, FromAstral};
+use shared::{Friends, FromAstral, Themes};
 use tokio::sync::Notify;
 use tokio::time::sleep;
 
@@ -25,11 +25,22 @@ pub struct News {
 
 struct Watcher {
     out: Arc<Out>,
+    /// The id of the computer it's on.
+    device: String,
     /// The last list it was sent. The same one again would only say that something
     /// happened that it can't see.
     heard: Option<Friends>,
     /// What every page looked like then.
     pages: Option<Pages>,
+    own: Option<Own>,
+}
+
+/// What only they themselves see.
+#[derive(Clone, PartialEq)]
+struct Own {
+    themes: Themes,
+    /// How many quick notes can be fetched.
+    waiting: u32,
 }
 
 /// Whose lists may be different now.
@@ -37,14 +48,17 @@ struct Watcher {
 struct Changed {
     people: BTreeSet<String>,
     friends_of: BTreeSet<String>,
+    own: BTreeSet<String>,
 }
 
 impl News {
-    pub fn watch(&self, person: &str, out: Arc<Out>) {
+    pub fn watch(&self, person: &str, device: &str, out: Arc<Out>) {
         let watcher = Watcher {
             out,
+            device: device.to_string(),
             heard: None,
             pages: None,
+            own: None,
         };
         let mut watching = lock(&self.watching);
         watching
@@ -53,6 +67,7 @@ impl News {
             .push(watcher);
         drop(watching);
         self.tell(&[person]);
+        self.own(person);
     }
 
     pub fn forget(&self, person: &str, out: &Arc<Out>) {
@@ -78,10 +93,21 @@ impl News {
         self.tell(&[person]);
     }
 
+    /// Their themes or quick notes changed.
+    pub fn own(&self, person: &str) {
+        lock(&self.changed).own.insert(person.to_string());
+        self.wake.notify_one();
+    }
+
     async fn next(&self) -> Changed {
         loop {
             let changed = std::mem::take(&mut *lock(&self.changed));
-            if !(changed.people.is_empty() && changed.friends_of.is_empty()) {
+            let Changed {
+                people,
+                friends_of,
+                own,
+            } = &changed;
+            if !(people.is_empty() && friends_of.is_empty() && own.is_empty()) {
                 return changed;
             }
             self.wake.notified().await;
@@ -102,6 +128,29 @@ impl News {
     pub fn send_to(&self, person: &str, what: &FromAstral) {
         for one in lock(&self.watching).get(person).into_iter().flatten() {
             one.out.sure(text(what));
+        }
+    }
+
+    /// To one computer of theirs, if it's there.
+    pub fn send_to_device(&self, person: &str, device: &str, what: &FromAstral) {
+        let watching = lock(&self.watching);
+        let theirs = watching.get(person).into_iter().flatten();
+        for one in theirs.filter(|one| one.device == device) {
+            one.out.sure(text(what));
+        }
+    }
+
+    fn send_own(&self, person: &str, own: &Own) {
+        let mut watching = lock(&self.watching);
+        for one in watching.get_mut(person).into_iter().flatten() {
+            let was = one.own.replace(own.clone());
+            if was.as_ref().map(|was| &was.themes) != Some(&own.themes) {
+                one.out.sure(text(&FromAstral::Themes(own.themes.clone())));
+            }
+            if was.map(|was| was.waiting) != Some(own.waiting) {
+                let waiting = own.waiting;
+                one.out.sure(text(&FromAstral::Quick { waiting }));
+            }
         }
     }
 
@@ -154,6 +203,18 @@ pub async fn keep_news(astral: Arc<Astral>) {
                 }
             }
         }
+        // Without the key nothing of theirs can be read or taken.
+        let watched = |person: &String| astral.news.watched(person);
+        let own = changed.own.into_iter().filter(watched);
+        for person in own.filter(|_| astral.messages.seal().is_some()) {
+            match own_of(&astral, &person).await {
+                Ok(own) => astral.news.send_own(&person, &own),
+                Err(error) => {
+                    trouble(&error).await;
+                    astral.news.own(&person);
+                }
+            }
+        }
     }
 }
 
@@ -162,6 +223,14 @@ pub async fn keep_news(astral: Arc<Astral>) {
 async fn seen_by(astral: &Astral, person: &str) -> Result<(Friends, Pages)> {
     let pages = astral.store.pages(person.to_string()).await?;
     Ok((friends_of(astral, person.to_string()).await?, pages))
+}
+
+async fn own_of(astral: &Astral, person: &str) -> Result<Own> {
+    let person = person.to_string();
+    Ok(Own {
+        themes: astral.store.themes(person.clone()).await?,
+        waiting: astral.store.notes_waiting(person).await?,
+    })
 }
 
 async fn trouble(error: &anyhow::Error) {

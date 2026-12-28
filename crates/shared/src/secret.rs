@@ -12,8 +12,20 @@ pub fn new_secret() -> Result<String, getrandom::Error> {
     Ok(BASE64_URL_SAFE_NO_PAD.encode(bytes))
 }
 
+/// Two of them, to compare by eye.
+pub fn new_digits() -> Result<String, getrandom::Error> {
+    loop {
+        let mut byte = [0];
+        getrandom::fill(&mut byte)?;
+        // Every number is as likely as any other.
+        if byte[0] < 200 {
+            return Ok(format!("{:02}", byte[0] % 100));
+        }
+    }
+}
+
 /// Tells whether two secrets are the same, without giving the secret away.
-pub fn fingerprint(secret: &str) -> String {
+pub fn fingerprint(secret: impl AsRef<[u8]>) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(secret))
 }
 
@@ -26,6 +38,7 @@ mod tests {
         let (one, other) = (new_secret().unwrap(), new_secret().unwrap());
 
         assert_ne!(one, other);
+        assert_eq!(new_digits().unwrap().len(), 2);
         assert_eq!(fingerprint(&one).len(), FINGERPRINT);
         assert_eq!(fingerprint(&one), fingerprint(&one));
         assert_ne!(fingerprint(&one), fingerprint(&other));

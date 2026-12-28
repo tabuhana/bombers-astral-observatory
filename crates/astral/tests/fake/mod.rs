@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use astral::{
-    Astral, Discord, Places, Seal, Sites, Source, Store, keep_calls, keep_finding, keep_lobbies,
-    keep_news, keep_tidy, serve,
+    Astral, Discord, Places, Seal, Site, Sites, Source, Store, keep_calls, keep_finding,
+    keep_lobbies, keep_news, keep_tidy, serve,
 };
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -26,6 +26,12 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::runtime::Runtime;
+
+/// The page of the website.
+const PAGE: &[(&str, &[u8])] = &[
+    ("index.html", b"<title>Bombers</title>"),
+    ("page.js", b"start()"),
+];
 
 type Fields = HashMap<String, String>;
 /// The one for pictures and the one for the library.
@@ -120,7 +126,15 @@ impl Fake {
         };
         let back = format!("http://{address}/sign-in/back");
         let asking = Discord::new("astral".into(), "secret".into(), back, sites).unwrap();
-        let astral = Astral::new(store.clone(), places.clone(), asking);
+        // The same door under another name, as Astral has two addresses.
+        let site = format!("http://localhost:{}", address.port());
+        let page = page();
+        let page: Vec<_> = page
+            .iter()
+            .map(|(name, bytes)| (&**name, &**bytes))
+            .collect();
+        let site = Site::with_page(&site.parse().unwrap(), &asking, &page).unwrap();
+        let astral = Astral::new(store.clone(), places.clone(), asking).with_site(Some(site));
         let astral = Arc::new(change(
             astral
                 .with_bucket(Some(reach(&pictures)))
@@ -158,6 +172,11 @@ impl Fake {
         format!("http://{}{path}", self.address)
     }
 
+    /// The same at the address of the website.
+    pub fn site(&self, path: &str) -> String {
+        format!("http://localhost:{}{path}", self.address.port())
+    }
+
     pub fn file(&self) -> PathBuf {
         self.folder.as_ref().unwrap().path().join("astral.db")
     }
@@ -193,6 +212,22 @@ impl Stopped {
     pub async fn start_with(self, change: impl FnOnce(Astral) -> Astral) -> Fake {
         Fake::on(self.folder, self.address, self.buckets, change).await
     }
+}
+
+/// What's in the folder `TEST_PAGE`, for trying a real page.
+fn page() -> Vec<(String, Vec<u8>)> {
+    let Some(folder) = std::env::var_os("TEST_PAGE") else {
+        let page = PAGE.iter();
+        return page
+            .map(|(name, bytes)| (name.to_string(), bytes.to_vec()))
+            .collect();
+    };
+    let files = std::fs::read_dir(folder).unwrap().map(|file| {
+        let file = file.unwrap();
+        let name = file.file_name().into_string().unwrap();
+        (name, std::fs::read(file.path()).unwrap())
+    });
+    files.collect()
 }
 
 fn pages(discord: Arc<FakeDiscord>) -> Router {

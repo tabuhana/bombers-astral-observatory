@@ -25,6 +25,7 @@ mod pictures;
 mod places;
 mod profile;
 mod programs;
+mod quick;
 mod recent;
 mod save;
 mod screens;
@@ -34,6 +35,7 @@ mod status;
 mod stay;
 pub mod straight;
 mod talks;
+mod themes;
 mod unpack;
 mod unsent;
 

@@ -1,5 +1,12 @@
 use serde::{Deserialize, Serialize};
 
+/// Where someone's devices are listed. One is signed out under it, by its id.
+pub const DEVICES: &str = "/devices";
+/// Where `cup` asks for a code that signs a phone in, and takes it back.
+pub const PHONE_CODE: &str = "/devices/code";
+/// Where `cup` says which digits the phone shows.
+pub const PHONE_DIGITS: &str = "/devices/digits";
+
 const LONGEST: usize = 64;
 
 /// What someone is signed in on, so they can tell their own devices apart.
@@ -14,6 +21,9 @@ pub struct Device {
 pub enum Kind {
     Pc,
     Laptop,
+    Phone,
+    /// One on a computer.
+    Browser,
 }
 
 impl Device {
@@ -32,8 +42,62 @@ impl Kind {
         match self {
             Self::Pc => "pc",
             Self::Laptop => "laptop",
+            Self::Phone => "phone",
+            Self::Browser => "browser",
         }
     }
+
+    pub fn called(word: &str) -> Option<Self> {
+        [Self::Pc, Self::Laptop, Self::Phone, Self::Browser]
+            .into_iter()
+            .find(|kind| kind.word() == word)
+    }
+
+    /// Whether it's there for the website, and not for `cup`.
+    pub fn browses(self) -> bool {
+        matches!(self, Self::Phone | Self::Browser)
+    }
+}
+
+/// One of someone's own devices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignedIn {
+    /// Only a name for it. It opens nothing.
+    pub id: String,
+    #[serde(flatten)]
+    pub device: Device,
+    /// Both in seconds since 1970.
+    pub since: i64,
+    pub used: i64,
+    /// The one that asks.
+    pub here: bool,
+}
+
+/// A code that signs one phone in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhoneCode {
+    /// What the phone scans.
+    pub address: String,
+    /// In seconds since 1970.
+    pub until: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Digits {
+    /// Which phone, as `FromAstral::Phone` said.
+    pub asking: String,
+    /// What it shows. None when it isn't theirs.
+    pub digits: Option<String>,
+}
+
+/// What became of a phone that asked to be let in.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LetIn {
+    SignedIn,
+    No,
+    /// It took too long, or was never there.
+    Over,
 }
 
 #[cfg(test)]
@@ -47,5 +111,29 @@ mod tests {
 
         assert!(device.name.starts_with("Innx"));
         assert_eq!(device.name.len(), LONGEST);
+    }
+
+    #[test]
+    fn a_kind_is_found_by_its_word() {
+        for kind in [Kind::Pc, Kind::Laptop, Kind::Phone, Kind::Browser] {
+            assert_eq!(Kind::called(kind.word()), Some(kind));
+            let word = serde_json::to_string(&kind).unwrap();
+            assert_eq!(word, format!("\"{}\"", kind.word()));
+        }
+        assert_eq!(Kind::called("fridge"), None);
+    }
+
+    #[test]
+    fn a_device_in_the_list_keeps_its_shape() {
+        let phone = SignedIn {
+            id: "a1".to_string(),
+            device: Device::new("iPhone", Kind::Phone),
+            since: 1,
+            used: 2,
+            here: false,
+        };
+        let line = r#"{"id":"a1","name":"iPhone","kind":"phone","since":1,"used":2,"here":false}"#;
+        assert_eq!(serde_json::to_string(&phone).unwrap(), line);
+        assert_eq!(serde_json::from_str::<SignedIn>(line).unwrap(), phone);
     }
 }

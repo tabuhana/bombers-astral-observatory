@@ -8,6 +8,7 @@ use url::Url;
 const WAIT: Duration = Duration::from_secs(10);
 
 /// Where Discord is.
+#[derive(Clone)]
 pub struct Sites {
     pub page: String,
     pub api: String,
@@ -58,6 +59,17 @@ impl Discord {
             sites,
             http: Client::builder().timeout(WAIT).build()?,
         })
+    }
+
+    /// The same one, for sign-ins that end somewhere else.
+    pub fn coming_back_to(&self, back: String) -> Self {
+        Self {
+            id: self.id.clone(),
+            secret: self.secret.clone(),
+            back,
+            sites: self.sites.clone(),
+            http: self.http.clone(),
+        }
     }
 
     /// Where someone says yes. Discord hands `state` back untouched.

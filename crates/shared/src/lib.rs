@@ -16,11 +16,13 @@ mod outbox;
 mod pictures;
 mod places;
 mod profile;
+mod quick;
 mod secret;
 mod space;
 mod status;
 mod straight;
 pub mod stun;
+mod themes;
 mod things;
 
 use serde::{Deserialize, Serialize};
@@ -30,7 +32,9 @@ pub use calls::{
     Call, CallEnd, CallHeard, CallNow, CallPerson, CallSeat, CallWhy, Caller, InCall,
     LARGEST_PASSED, MOST_IN_CALL, Ringing, Rung,
 };
-pub use device::{Device, Kind};
+pub use device::{
+    DEVICES, Device, Digits, Kind, LetIn, PHONE_CODE, PHONE_DIGITS, PhoneCode, SignedIn,
+};
 pub use direct::{Between, Direct, Passes, Passing, With as DirectWith};
 pub use emoji::good_emoji;
 pub use files::{FILE_STAYS, LARGEST_FILE, safe_name};
@@ -54,11 +58,19 @@ pub use outbox::Outbox;
 pub use pictures::{LARGEST_PICTURE, PICTURES, picture_type};
 pub use places::{Found, Look, PLACES, Place};
 pub use profile::{Edit, Edited, Filled, Group, Mine, PROFILE, Said, Shown, Theirs, good_group};
+pub use quick::{
+    GOT, LARGEST_PHOTO, LARGEST_RECORDING, LONGEST_NOTE, MOST_PHOTOS, QUICK, QuickFile, QuickNote,
+    good_note_id,
+};
 use secret::FINGERPRINT;
-pub use secret::{fingerprint, new_secret};
+pub use secret::{fingerprint, new_digits, new_secret};
 pub use space::{SPACE, Space, Takes, size};
 pub use status::{STATUS, Status};
 pub use straight::{MOST_PLACES, Spot, Straight};
+pub use themes::{
+    Entry, LONGEST_THEME, MARK, MOST_THEMES, THEMES, Theme, ThemeChange, ThemeChanged, Themes,
+    WALLPAPERS, WORN, Wallpaper, Was, Worn, good_theme_key,
+};
 pub use things::{ABOUT, BANNER, BIRTHDAY, LOCATION, PICTURE, ROW, THINGS, TIMEZONE, Thing};
 
 /// Where a browser goes to sign in, with `Start` in the address.
@@ -187,6 +199,26 @@ pub enum FromAstral {
     Call {
         talk: u32,
         heard: CallHeard,
+    },
+    /// A phone took the code that this `cup` shows, and has to show the right digits.
+    Phone {
+        asking: String,
+        #[serde(flatten)]
+        device: Device,
+        /// In seconds since 1970.
+        until: i64,
+    },
+    /// Their list of devices is different.
+    Devices {
+        /// When someone has just signed in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new: Option<Device>,
+    },
+    /// Once it was asked for with `ToAstral::Friends`, and again whenever it's different.
+    Themes(Themes),
+    /// The same, for how many quick notes can be fetched.
+    Quick {
+        waiting: u32,
     },
     /// The answer to a `Do` or a `LookUp`.
     Told {

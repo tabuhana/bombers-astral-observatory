@@ -5,8 +5,8 @@ use anyhow::{Context, Result};
 use reqwest::{Client, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use shared::{
-    ADMIN, FRIENDS, LARGEST_PICTURE, MESSAGE_FILES, MESSAGE_PICTURES, PICTURES, PLACES, PROFILE,
-    SPACE, STATUS, Uploaded,
+    ADMIN, DEVICES, FRIENDS, LARGEST_PICTURE, LetIn, MESSAGE_FILES, MESSAGE_PICTURES, PHONE_CODE,
+    PHONE_DIGITS, PICTURES, PLACES, PROFILE, SPACE, STATUS, THEMES, Theme, Uploaded, WALLPAPERS,
 };
 use tokio::fs;
 use url::Url;
@@ -15,13 +15,14 @@ use crate::local::{Answer, Ask};
 use crate::save::save;
 
 const WAIT: Duration = Duration::from_secs(10);
-const WAIT_FOR_PICTURE: Duration = Duration::from_secs(2 * 60);
-const WAIT_FOR_FILE: Duration = Duration::from_secs(10 * 60);
+pub const WAIT_FOR_PICTURE: Duration = Duration::from_secs(2 * 60);
+pub const WAIT_FOR_FILE: Duration = Duration::from_secs(10 * 60);
 
 /// Asks Astral for what the commands want. Only the part that stays on has one.
 #[derive(Clone)]
 pub struct Astral {
-    http: Client,
+    pub http: Client,
+    address: Url,
     friends: Url,
     status: Url,
     profile: Url,
@@ -38,6 +39,7 @@ impl Astral {
     pub fn new(address: &Url, key: &str) -> Result<Self> {
         Ok(Self {
             http: Client::builder().timeout(WAIT).build()?,
+            address: address.clone(),
             friends: address.join(FRIENDS)?,
             status: address.join(STATUS)?,
             profile: address.join(PROFILE)?,
@@ -49,6 +51,10 @@ impl Astral {
             admin: address.join(ADMIN)?,
             key: key.to_string(),
         })
+    }
+
+    pub fn at(&self, path: &str) -> Result<Url> {
+        Ok(self.address.join(path)?)
     }
 
     pub async fn answer(&self, ask: Ask) -> Result<Answer> {
@@ -136,7 +142,36 @@ impl Astral {
                     None => None,
                 })
             }
+            Ask::Devices => Answer::Devices(self.send(self.http.get(self.at(DEVICES)?)).await?),
+            Ask::SignOutDevice(id) => {
+                let out = self.http.delete(under(self.at(DEVICES)?, &[&id]));
+                Answer::SignedOut(self.send(out).await?)
+            }
+            Ask::PhoneCode => {
+                let code = self.http.post(self.at(PHONE_CODE)?);
+                Answer::PhoneCode(self.unless(StatusCode::SERVICE_UNAVAILABLE, code).await?)
+            }
+            Ask::HidePhoneCode => {
+                self.ask(self.http.delete(self.at(PHONE_CODE)?)).await?;
+                Answer::Phone(LetIn::Over)
+            }
+            Ask::PhoneDigits(digits) => {
+                let digits = self.http.post(self.at(PHONE_DIGITS)?).json(&digits);
+                Answer::Phone(self.send(digits).await?)
+            }
+            Ask::ReadTheme(key) => Answer::Theme(self.theme(&key).await?),
+            Ask::FetchWallpaper { mark, to } => {
+                Answer::Seen(self.fetch(&self.at(WALLPAPERS)?, &[&mark], &to).await?)
+            }
+            Ask::ChangeTheme(change) => Answer::ThemeChanged(self.change_theme(change).await?),
+            Ask::NextNote { folder } => Answer::Note(self.next_note(&folder).await?),
+            Ask::GotNote(id) => Answer::Got(self.got_note(&id).await?),
         })
+    }
+
+    async fn theme(&self, key: &str) -> Result<Option<Theme>> {
+        let theme = self.http.get(under(self.at(THEMES)?, &[key]));
+        self.unless(StatusCode::NOT_FOUND, theme).await
     }
 
     /// Gives Astral a picture or a file for a message. An error is only that it can't be
@@ -185,7 +220,7 @@ impl Astral {
     }
 
     /// None when Astral answers with `not`.
-    async fn unless<T: DeserializeOwned>(
+    pub async fn unless<T: DeserializeOwned>(
         &self,
         not: StatusCode,
         asked: RequestBuilder,
@@ -200,7 +235,7 @@ impl Astral {
         ))
     }
 
-    async fn reach(&self, asked: RequestBuilder) -> Result<Response> {
+    pub async fn reach(&self, asked: RequestBuilder) -> Result<Response> {
         let answer = asked.bearer_auth(&self.key).send().await;
         answer.context("Astral can't be reached")
     }
@@ -212,7 +247,7 @@ impl Astral {
             .context("Astral said no")
     }
 
-    async fn send<T: DeserializeOwned>(&self, asked: RequestBuilder) -> Result<T> {
+    pub async fn send<T: DeserializeOwned>(&self, asked: RequestBuilder) -> Result<T> {
         let answer = self.ask(asked).await?;
         answer.json().await.context("Astral said something odd")
     }
@@ -226,7 +261,7 @@ fn looks_like_a_picture(name: &str) -> bool {
     })
 }
 
-fn under(mut address: Url, parts: &[&str]) -> Url {
+pub fn under(mut address: Url, parts: &[&str]) -> Url {
     if let Ok(mut path) = address.path_segments_mut() {
         path.extend(parts);
     }

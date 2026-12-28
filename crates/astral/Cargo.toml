@@ -23,14 +23,21 @@ serde_json.workspace = true
 serde_urlencoded.workspace = true
 sha2.workspace = true
 tokio.workspace = true
+tower.workspace = true
 tower-http.workspace = true
 ulid.workspace = true
 url.workspace = true
 zip.workspace = true
 
+[[test]]
+name = "page"
+harness = false
+test = false
+
 [dev-dependencies]
 reqwest-websocket.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 
 [lints]
 workspace = true

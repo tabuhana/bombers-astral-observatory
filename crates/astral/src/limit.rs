@@ -35,14 +35,35 @@ impl Limit {
     }
 }
 
+/// For every door that anyone can try, or where something could be guessed.
 pub async fn limit(
     State(astral): State<Arc<Astral>>,
+    from: ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    within(&astral.limit, from, request, next).await
+}
+
+/// For those that only answer someone signed in, about what is theirs. Everyone in one home
+/// shares it, with their phones and their computers.
+pub async fn at_home(
+    State(astral): State<Arc<Astral>>,
+    from: ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    within(&astral.limit_at_home, from, request, next).await
+}
+
+async fn within(
+    limit: &Limit,
     ConnectInfo(from): ConnectInfo<SocketAddr>,
     request: Request,
     next: Next,
 ) -> Response {
     let caller = caller(from.ip(), request.headers());
-    if astral.limit.allows(caller, Instant::now()) {
+    if limit.allows(caller, Instant::now()) {
         next.run(request).await
     } else {
         let slow = "Too many tries. Wait a minute.";

@@ -14,9 +14,10 @@ use interprocess::local_socket::{ListenerOptions, Name};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use shared::{
-    Call, CallHeard, Change, Changed, Decide, Decided, Direct, DirectWith, Do, Edit, Edited,
-    Everyone, Found, Friends, Heard, Look, LookUp, Match, Mine, News, Outbox, Page, Play, Space,
-    Status, Theirs, Told,
+    Call, CallHeard, Change, Changed, Decide, Decided, Digits, Direct, DirectWith, Do, Edit,
+    Edited, Everyone, Found, Friends, Heard, LetIn, Look, LookUp, Match, Mine, News, Outbox, Page,
+    PhoneCode, Play, QuickNote, SignedIn, Space, Status, Theirs, Theme, ThemeChange, ThemeChanged,
+    Told,
 };
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
@@ -91,13 +92,40 @@ pub enum Ask {
         name: String,
         folder: PathBuf,
     },
+    /// Everything they are signed in on.
+    Devices,
+    /// By its id.
+    SignOutDevice(String),
+    /// One to show, that a phone can scan to sign in. The one before it ends.
+    PhoneCode,
+    HidePhoneCode,
+    PhoneDigits(Digits),
+    /// By its key, or `worn`.
+    ReadTheme(String),
+    /// Into a file on this computer.
+    FetchWallpaper {
+        mark: String,
+        to: PathBuf,
+    },
+    /// With the files of its pictures.
+    ChangeTheme(ThemeChange<PathBuf>),
+    /// The next quick note, with its files in this folder. It's for this computer alone
+    /// until `GotNote`, or for a while.
+    NextNote {
+        folder: PathBuf,
+    },
+    /// It's saved here, so Astral can delete it.
+    GotNote(String),
 }
 
 impl Ask {
     fn wait(&self) -> Duration {
         match self {
             Self::Picture { .. } | Self::See { .. } | Self::SeeInChat { .. } => WAIT_FOR_PICTURE,
-            Self::SaveFromChat { .. } => WAIT_FOR_FILE,
+            Self::FetchWallpaper { .. } => WAIT_FOR_PICTURE,
+            Self::SaveFromChat { .. } | Self::ChangeTheme(_) | Self::NextNote { .. } => {
+                WAIT_FOR_FILE
+            }
             _ => WAIT_FOR_ASTRAL,
         }
     }
@@ -139,6 +167,21 @@ pub enum Answer {
     Matches(Vec<Match>),
     /// Everyone there or waited for, after it.
     Direct(Vec<DirectWith>),
+    /// This one first.
+    Devices(Vec<SignedIn>),
+    /// False when it was already.
+    SignedOut(bool),
+    /// None while Astral has no website.
+    PhoneCode(Option<PhoneCode>),
+    Phone(LetIn),
+    /// None when it isn't there.
+    Theme(Option<Theme>),
+    /// None while Astral can't keep themes.
+    ThemeChanged(Option<ThemeChanged>),
+    /// None when nothing waits.
+    Note(Option<QuickNote<PathBuf>>),
+    /// False when Astral doesn't have it for this computer.
+    Got(bool),
     Trouble(String),
 }
 
@@ -441,7 +484,7 @@ async fn hear<T: DeserializeOwned>(talk: &Stream) -> Result<Option<T>> {
 #[cfg(windows)]
 fn name(home: &Home) -> Result<Name<'static>> {
     use interprocess::local_socket::GenericNamespaced;
-    let folder = shared::fingerprint(&home.folder.to_string_lossy());
+    let folder = shared::fingerprint(home.folder.to_string_lossy().as_bytes());
     Ok(format!("cup-{folder}").to_ns_name::<GenericNamespaced>()?)
 }
 

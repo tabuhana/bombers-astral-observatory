@@ -104,7 +104,8 @@ async fn run() -> Result<()> {
         .with_messages(messages)
         .with_bucket(settings.pictures()?)
         .with_library(settings.library()?)
-        .with_finder(settings.finder);
+        .with_finder(settings.finder)
+        .with_site(settings.site()?);
     let astral = Arc::new(astral);
     tokio::spawn(keep_tidy(astral.clone()));
     tokio::spawn(keep_lobbies(astral.clone()));

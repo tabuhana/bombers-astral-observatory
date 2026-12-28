@@ -20,8 +20,8 @@ pub struct Waiting {
 
 #[derive(Deserialize)]
 pub struct FromDiscord {
-    state: Option<String>,
-    code: Option<String>,
+    pub state: Option<String>,
+    pub code: Option<String>,
 }
 
 /// The browser, sent by `cup`, on its way to Discord.
@@ -92,6 +92,8 @@ pub async fn claim(
         }
     };
     let device = Device::new(&claim.device.name, claim.device.kind);
-    let key = astral.store.sign_in(person.id, device).await?;
+    let key = astral.store.sign_in(person.id.clone(), device.clone());
+    let key = key.await?;
+    astral.say_new(&person.id, device);
     Ok(Json(Claimed::SignedIn { key }).into_response())
 }

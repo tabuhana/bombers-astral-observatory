@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{Chat, DirectWith, Friends, Message, Unsent};
+use crate::{Chat, Device, DirectWith, Friends, Message, Themes, Unsent};
 
 /// What a screen hears from `cup` by itself, one to a line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +43,25 @@ pub enum News {
     /// All that isn't sent yet, at every change.
     Waiting {
         messages: Vec<Unsent>,
+    },
+    /// A phone took the code that this computer shows. What it shows has to be typed here.
+    Phone {
+        asking: String,
+        #[serde(flatten)]
+        device: Device,
+        until: i64,
+    },
+    /// Their list of devices is different.
+    Devices {
+        /// When someone has just signed in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new: Option<Device>,
+    },
+    /// All their themes, each time Astral is there again and at every change.
+    Themes(Themes),
+    /// The same, for how many quick notes can be fetched.
+    Notes {
+        waiting: u32,
     },
 }
 

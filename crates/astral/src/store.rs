@@ -9,7 +9,7 @@ use ulid::Ulid;
 
 /// How the file got to be what it is. A new step goes at the end, and an old one never
 /// changes: files that took it are out there.
-const STEPS: [&str; 10] = [
+const STEPS: [&str; 11] = [
     include_str!("schema/1.sql"),
     include_str!("schema/2.sql"),
     include_str!("schema/3.sql"),
@@ -20,9 +20,10 @@ const STEPS: [&str; 10] = [
     include_str!("schema/8.sql"),
     include_str!("schema/9.sql"),
     include_str!("schema/10.sql"),
+    include_str!("schema/11.sql"),
 ];
 // Signing in lasts until it goes unused for this long.
-const UNUSED: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const UNUSED: i64 = 30 * 24 * 60 * 60;
 const WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +37,8 @@ pub struct Person {
 pub struct Session {
     pub person: Person,
     pub role: Role,
-    key: String,
+    /// The id of the device.
+    pub device: String,
 }
 
 /// Everything Astral keeps, in one file.
@@ -108,11 +110,12 @@ impl Store {
         let kept = fingerprint(&key);
         self.with(move |db| {
             let now = now()?;
-            db.execute("DELETE FROM sessions WHERE used < ?1", [stale(now)])?;
+            let old = "DELETE FROM sessions WHERE used + lasts < ?1 OR until <= ?1";
+            db.execute(old, [now])?;
             db.execute(
-                "INSERT INTO sessions (key, person, device, kind, made, used)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                params![kept, person, device.name, device.kind.word(), now],
+                "INSERT INTO sessions (key, id, person, device, kind, made, used, lasts)
+                 VALUES (?1, lower(hex(randomblob(8))), ?2, ?3, ?4, ?5, ?5, ?6)",
+                params![kept, person, device.name, device.kind.word(), now, UNUSED],
             )?;
             Ok(())
         })
@@ -120,18 +123,25 @@ impl Store {
         Ok(key)
     }
 
-    /// Whose key this is.
+    /// Whose key this is. A browser's is no good here.
     pub async fn whose(&self, key: &str) -> Result<Option<Session>> {
         let kept = fingerprint(key);
         self.with(move |db| {
             let now = now()?;
             let found = db
                 .query_row(
-                    "SELECT people.id, people.name, people.role FROM sessions
+                    "SELECT people.id, people.name, people.role, sessions.id FROM sessions
                      JOIN people ON people.id = sessions.person
-                     WHERE sessions.key = ?1 AND sessions.used >= ?2",
-                    params![kept, stale(now)],
-                    |row| Ok((person(row)?, role(row, 2)?)),
+                     WHERE sessions.key = ?1 AND used + lasts >= ?2
+                         AND kind IN ('pc', 'laptop')",
+                    params![kept, now],
+                    |row| {
+                        Ok(Session {
+                            person: person(row)?,
+                            role: role(row, 2)?,
+                            device: row.get(3)?,
+                        })
+                    },
                 )
                 .optional()?;
             if found.is_some() {
@@ -140,21 +150,7 @@ impl Store {
                     params![kept, now],
                 )?;
             }
-            Ok(found.map(|(person, role)| Session {
-                person,
-                role,
-                key: kept,
-            }))
-        })
-        .await
-    }
-
-    /// Counts as using the key. False when that device was signed out.
-    pub async fn still_uses(&self, session: &Session) -> Result<bool> {
-        let key = session.key.clone();
-        self.with(move |db| {
-            let used = "UPDATE sessions SET used = ?2 WHERE key = ?1";
-            Ok(db.execute(used, params![key, now()?])? > 0)
+            Ok(found)
         })
         .await
     }
@@ -210,8 +206,10 @@ pub(crate) fn now() -> Result<i64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64)
 }
 
-fn stale(now: i64) -> i64 {
-    now - UNUSED.as_secs() as i64
+/// The same in thousandths of a second.
+pub(crate) fn millis() -> Result<i64> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(i64::try_from(since.as_millis())?)
 }
 
 #[cfg(test)]
@@ -292,7 +290,7 @@ mod tests {
         let (_folder, store) = store();
         let anju = join(&store, "7", "Anju").await;
         let key = sign_in(&store, &anju).await;
-        last_used(&store, stale(now().unwrap()) - 1).await;
+        last_used(&store, now().unwrap() - UNUSED - 1).await;
 
         assert_eq!(store.whose(&key).await.unwrap(), None);
     }
@@ -303,9 +301,9 @@ mod tests {
         let anju = join(&store, "7", "Anju").await;
         let key = sign_in(&store, &anju).await;
         let session = store.whose(&key).await.unwrap().unwrap();
-        last_used(&store, stale(now().unwrap()) - 1).await;
+        last_used(&store, now().unwrap() - UNUSED - 1).await;
 
-        assert!(store.still_uses(&session).await.unwrap());
+        assert!(store.still_on(session.device).await.unwrap());
         assert!(store.whose(&key).await.unwrap().is_some());
     }
 
@@ -362,7 +360,7 @@ mod tests {
                 "* FROM friends",
                 "* FROM requests",
                 "* FROM blocks",
-                "* FROM sessions",
+                "key, person, device, kind, made, used FROM sessions",
             ] {
                 let mut rows = db.prepare(&format!("SELECT {table}")).unwrap();
                 let wide = rows.column_count();
@@ -407,6 +405,36 @@ mod tests {
         };
         let files = store.with(files).await.unwrap();
         assert_eq!(files, "a/01ABC.pngbanner1");
+    }
+
+    #[tokio::test]
+    async fn whoever_was_signed_in_before_the_website_still_is() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = Connection::open(folder.path().join("astral.db")).unwrap();
+        for step in &STEPS[..10] {
+            old.execute_batch(step).unwrap();
+        }
+        old.execute_batch(
+            "PRAGMA user_version = 10;
+             INSERT INTO people (id, discord, name, joined, code, status)
+                 VALUES ('a', '7', 'Anju', 1, '1111-1111-1111-1111', 'online');",
+        )
+        .unwrap();
+        for (key, name) in [("one", "Inn"), ("two", "Kitchen")] {
+            let session = "INSERT INTO sessions (key, person, device, kind, made, used)
+                VALUES (?1, 'a', ?2, 'pc', 1, ?3)";
+            let now = now().unwrap();
+            old.execute(session, params![fingerprint(key), name, now])
+                .unwrap();
+        }
+        drop(old);
+
+        let store = Store::open(folder.path()).unwrap();
+        let one = store.whose("one").await.unwrap().unwrap();
+        let two = store.whose("two").await.unwrap().unwrap();
+        assert_eq!((&*one.person.id, &*two.person.id), ("a", "a"));
+        assert_ne!(one.device, two.device);
+        assert!(!store.themes("a".to_string()).await.unwrap().wallpapers);
     }
 
     #[tokio::test]

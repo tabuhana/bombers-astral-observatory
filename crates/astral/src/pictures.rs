@@ -137,18 +137,23 @@ pub async fn get(
     session: Session,
     Path((person, version)): Path<(String, String)>,
 ) -> Result<Response, Problem> {
-    let Some(kind) = picture_type(&version) else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
-    };
-    let file = format!("{person}/{version}");
     let me = session.person.id;
-    if !astral.store.sees(me, person, version).await? {
+    let sees = astral.store.sees(me, person.clone(), version.clone());
+    if !sees.await? {
         return Ok(StatusCode::NOT_FOUND.into_response());
     }
+    give(&astral, &person, &version).await
+}
+
+/// A picture on someone's profile, for whoever may see it.
+pub async fn give(astral: &Astral, person: &str, version: &str) -> Result<Response, Problem> {
+    let Some(kind) = picture_type(version) else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
+    };
     let Some(bucket) = &astral.pictures.bucket else {
         return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
     };
-    Ok(match bucket.get(&file).await {
+    Ok(match bucket.get(&format!("{person}/{version}")).await {
         Ok(Some(found)) => shown(kind, Body::from_stream(found.bytes_stream())),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(why) => {
@@ -169,15 +174,15 @@ pub fn shown(kind: &'static str, picture: Body) -> Response {
 
 /// Deletes the files of pictures that left, right away and again until it works.
 pub async fn keep_tidy(astral: Arc<Astral>) {
-    let Some(bucket) = &astral.pictures.bucket else {
-        return;
-    };
+    let store = &astral.store;
     loop {
-        let store = &astral.store;
-        for went in [measure(store, bucket).await, tidy(store, bucket).await] {
-            if let Err(why) = went {
-                eprintln!("problem: {why:#}");
-            }
+        let mut all = vec![store.forget_notes().await];
+        if let Some(bucket) = &astral.pictures.bucket {
+            all.push(measure(store, bucket).await);
+            all.push(tidy(store, bucket).await);
+        }
+        for why in all.into_iter().filter_map(Result::err) {
+            eprintln!("problem: {why:#}");
         }
         let _ = timeout(TIDY_AGAIN, astral.pictures.left.notified()).await;
     }
@@ -304,7 +309,7 @@ impl Store {
             // One in a message stays there, to say what it was.
             let waited = "DELETE FROM message_files WHERE file = ?1 AND at IS NULL";
             turn.execute(waited, [&file])?;
-            for from in ["leaving", "files"] {
+            for from in ["leaving", "files", "wallpapers"] {
                 turn.execute(&format!("DELETE FROM {from} WHERE file = ?1"), [&file])?;
             }
             Ok(turn.commit()?)

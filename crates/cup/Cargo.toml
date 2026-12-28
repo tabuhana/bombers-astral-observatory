@@ -42,6 +42,7 @@ rustix.workspace = true
 astral = { path = "../astral" }
 axum.workspace = true
 bucket.workspace = true
+image.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

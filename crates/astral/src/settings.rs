@@ -5,7 +5,7 @@ use anyhow::{Result, bail};
 use bucket::Bucket;
 use url::Url;
 
-use crate::{Discord, Seal, Sites};
+use crate::{Discord, Seal, Site, Sites};
 
 const BACK: &str = "/sign-in/back";
 const PICTURES: [&str; 3] = ["PICTURES_PLACE", "PICTURES_ID", "PICTURES_SECRET"];
@@ -22,6 +22,8 @@ pub struct Settings {
     pub finder: Option<u16>,
     /// How everyone else reaches Astral.
     address: Url,
+    /// Where the website is, once there is one.
+    site: Option<Url>,
     discord_id: String,
     discord_secret: String,
     pictures: Option<Kept>,
@@ -56,12 +58,18 @@ impl Settings {
         if let (Some(port), None | Some(0)) = (&finder, parsed_finder) {
             wrong.push(format!("ASTRAL_FINDER is {port}, which is not a port"));
         }
-        let parsed_address = Url::parse(&address)
-            .ok()
-            .filter(|address| address.scheme() == "https" && address.path() == "/");
+        let parsed_address = https(&address);
         if parsed_address.is_none() && !address.is_empty() {
             wrong.push(format!(
                 "ASTRAL_ADDRESS is {address}; it should look like https://astral.example.com"
+            ));
+        }
+
+        let site = get("SITE_ADDRESS").filter(|site| !site.trim().is_empty());
+        let parsed_site = site.as_ref().and_then(|site| https(site));
+        if let (Some(site), None) = (&site, &parsed_site) {
+            wrong.push(format!(
+                "SITE_ADDRESS is {site}; it should look like https://bombers.example.com"
             ));
         }
 
@@ -82,6 +90,7 @@ impl Settings {
                 data: data.into(),
                 finder: parsed_finder,
                 address,
+                site: parsed_site,
                 discord_id,
                 discord_secret,
                 pictures,
@@ -101,6 +110,12 @@ impl Settings {
         )
     }
 
+    pub fn site(&self) -> Result<Option<Site>> {
+        let discord = self.discord()?;
+        let site = self.site.as_ref();
+        site.map(|site| Site::new(site, &discord)).transpose()
+    }
+
     /// What messages are encrypted with, once there is a key.
     pub fn messages(&self) -> Option<Arc<Seal>> {
         self.messages.clone()
@@ -115,6 +130,11 @@ impl Settings {
     pub fn library(&self) -> Result<Option<Bucket>> {
         open(&self.library)
     }
+}
+
+fn https(address: &str) -> Option<Url> {
+    let address = Url::parse(address).ok()?;
+    (address.scheme() == "https" && address.path() == "/").then_some(address)
 }
 
 /// Only the pictures, for a command that needs none of the rest.
@@ -187,6 +207,21 @@ mod tests {
         assert_eq!(settings.data, PathBuf::from("/home/astral/data"));
         assert!(settings.pictures().unwrap().is_none());
         assert!(settings.library().unwrap().is_none());
+        assert!(settings.site().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_website_is_told_by_its_own_address() {
+        let with = |site: &str| {
+            Settings::read(|name| match name {
+                "SITE_ADDRESS" => Some(site.to_string()),
+                _ => good(name),
+            })
+        };
+        let site = with("https://bombers.example.com").unwrap().site();
+        assert_eq!(site.unwrap().unwrap().origin, "https://bombers.example.com");
+        let said = with("bombers.example.com").err().unwrap().to_string();
+        assert!(said.contains("SITE_ADDRESS"), "{said}");
     }
 
     #[test]

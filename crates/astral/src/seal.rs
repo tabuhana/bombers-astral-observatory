@@ -10,6 +10,9 @@ const KEY: usize = 32;
 pub struct Seal(RandomizedNonceKey);
 
 impl Seal {
+    /// How much bigger something is once it's encrypted.
+    pub const ADDS: u64 = (NONCE_LEN + 16) as u64;
+
     pub fn new(key: &str) -> Result<Self> {
         let key = BASE64_STANDARD.decode(key.trim());
         let key = key.ok().context("the key for messages is not a key")?;
@@ -52,6 +55,7 @@ mod tests {
         let sealed = seal(1).seal("anju kafei 1", b"dinner?").unwrap();
 
         assert!(!sealed.windows(6).any(|part| part == b"dinner"));
+        assert_eq!(sealed.len() as u64, 7 + Seal::ADDS);
         assert_ne!(sealed, seal(1).seal("anju kafei 1", b"dinner?").unwrap());
         assert_eq!(seal(1).open("anju kafei 1", &sealed).unwrap(), b"dinner?");
         assert!(seal(2).open("anju kafei 1", &sealed).is_err());

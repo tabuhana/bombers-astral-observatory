@@ -7,50 +7,64 @@ use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::serve::ListenerExt;
 use bucket::Bucket;
 use shared::{
-    ADMIN, CLAIM, CONNECT, FRIENDS, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES, PICTURES, PLACES,
-    PROFILE, SIGN_IN, SPACE, STATUS, Start,
+    ADMIN, CLAIM, CONNECT, DEVICES, FRIENDS, GOT, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES,
+    PHONE_CODE, PHONE_DIGITS, PICTURES, PLACES, PROFILE, QUICK, SIGN_IN, SPACE, STATUS, Start,
+    THEMES, WALLPAPERS,
 };
 use tokio::net::TcpListener;
+use tower::ServiceExt;
 use tower_http::timeout::TimeoutLayer;
 
 use crate::admin;
 use crate::call::CallWaits;
 use crate::calls::Calls;
+use crate::codes::Codes;
 use crate::connect::connect;
+use crate::devices;
 use crate::discord::Discord;
 use crate::friends;
 use crate::library::{self, Library};
-use crate::limit::{Limit, limit};
+use crate::limit::{Limit, at_home, limit};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
+use crate::look;
 use crate::message_files;
 use crate::messages::Messages;
 use crate::news::News;
 use crate::one_use::OneUse;
 use crate::online::Online;
+use crate::pages::{self, Pages};
 use crate::pictures::{self, Pictures};
 use crate::places::{Places, look};
 use crate::problem::Problem;
 use crate::profile;
+use crate::quick;
 use crate::seal::Seal;
 use crate::sign_in::{self, Waiting};
+use crate::site::{self, Site, guard};
+use crate::site_sign_in::{self, Begun};
 use crate::space;
 use crate::store::Store;
 use crate::straight::Joined;
+use crate::themes;
+use crate::wallpapers;
 
 const LONGEST: Duration = Duration::from_secs(30);
 // A big one, over a slow line.
 const LONGEST_PICTURE: Duration = Duration::from_secs(2 * 60);
 const LONGEST_FILE: Duration = Duration::from_secs(10 * 60);
 const BIGGEST: usize = 16 * 1024;
-const AT_DISCORD: Duration = Duration::from_secs(10 * 60);
+// A theme or a note, however its letters are written.
+const BIGGEST_WORDS: usize = 128 * 1024;
+pub const AT_DISCORD: Duration = Duration::from_secs(10 * 60);
 // Long enough to think of a name.
 const FOR_CUP: Duration = Duration::from_secs(10 * 60);
 const CALLS_A_MINUTE: u32 = 60;
+const CALLS_AT_HOME: u32 = 600;
 
 /// All that a request can reach.
 pub struct Astral {
@@ -60,6 +74,7 @@ pub struct Astral {
     pub(crate) leaving: OneUse<Start>,
     pub(crate) waiting: OneUse<Waiting>,
     pub(crate) limit: Limit,
+    pub(crate) limit_at_home: Limit,
     pub(crate) places: Places,
     pub(crate) pictures: Pictures,
     pub(crate) library: Library,
@@ -68,6 +83,11 @@ pub struct Astral {
     pub(crate) messages: Messages,
     pub(crate) joined: Joined,
     pub(crate) calls: Calls,
+    pub(crate) codes: Codes,
+    pub(crate) pages: Pages,
+    /// Browsers that are at Discord.
+    pub(crate) begun: OneUse<Begun>,
+    pub(crate) site: Option<Site>,
     /// The port of `keep_finding`, when there is one.
     pub(crate) finder: Option<u16>,
     pub(crate) pace: Pace,
@@ -91,6 +111,12 @@ pub struct Pace {
     pub using: Duration,
     /// How long each message and each change to one has to wait, once there were many.
     pub change: Duration,
+    /// How long a code for a phone is good.
+    pub code: Duration,
+    /// How long a phone waits for an answer before it asks again.
+    pub wait: Duration,
+    /// How long a quick note is for the computer that fetches it.
+    pub hold: Duration,
 }
 
 impl Default for Pace {
@@ -110,6 +136,9 @@ impl Default for Pace {
             list: Duration::from_secs(60),
             using: Duration::from_secs(24 * 60 * 60),
             change: Duration::from_millis(500),
+            code: Duration::from_secs(5 * 60),
+            wait: Duration::from_secs(25),
+            hold: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -126,6 +155,10 @@ impl Astral {
             messages: Messages::new(None),
             joined: Joined::default(),
             calls: Calls::new(pace.calls),
+            codes: Codes::new(pace.code),
+            pages: Pages::default(),
+            begun: OneUse::new(AT_DISCORD),
+            site: None,
             finder: None,
             store,
             discord,
@@ -133,6 +166,7 @@ impl Astral {
             leaving: OneUse::new(AT_DISCORD),
             waiting: OneUse::new(FOR_CUP),
             limit: Limit::new(CALLS_A_MINUTE),
+            limit_at_home: Limit::new(CALLS_AT_HOME),
             pace,
         }
     }
@@ -159,10 +193,16 @@ impl Astral {
         Self { finder, ..self }
     }
 
+    /// Without one there's no website.
+    pub fn with_site(self, site: Option<Site>) -> Self {
+        Self { site, ..self }
+    }
+
     pub fn with_pace(self, pace: Pace) -> Self {
         let lobbies = Lobbies::new(self.store.clone(), pace.waits);
         Self {
             calls: Calls::new(pace.calls),
+            codes: Codes::new(pace.code),
             pace,
             lobbies,
             ..self
@@ -171,6 +211,18 @@ impl Astral {
 
     pub fn with_limit(self, limit: Limit) -> Self {
         Self { limit, ..self }
+    }
+
+    pub fn with_limit_at_home(self, limit_at_home: Limit) -> Self {
+        Self {
+            limit_at_home,
+            ..self
+        }
+    }
+
+    /// Where files are kept that are encrypted, and what with.
+    pub(crate) fn closed_bucket(&self) -> Option<(&Bucket, &Arc<Seal>)> {
+        self.pictures.bucket.as_ref().zip(self.messages.seal())
     }
 
     pub fn is_online(&self, person: &str) -> bool {
@@ -183,13 +235,102 @@ pub async fn serve(door: TcpListener, astral: Arc<Astral>) -> anyhow::Result<()>
     let door = door.tap_io(|line| {
         let _ = line.set_nodelay(true);
     });
-    let app = routes(astral).into_make_service_with_connect_info::<SocketAddr>();
+    let app = by_address(astral).into_make_service_with_connect_info::<SocketAddr>();
     Ok(axum::serve(door, app).await?)
 }
 
+/// The website has an address of its own. What `cup` uses isn't there, and the page isn't
+/// at the other.
+fn by_address(astral: Arc<Astral>) -> Router {
+    let (cups, pages) = (routes(astral.clone()), site_routes(astral.clone()));
+    Router::new().fallback(async move |request: Request| {
+        let site = astral.site.as_ref();
+        let asked = match site.is_some_and(|site| site.is_asked(&request)) {
+            true => pages,
+            false => cups,
+        };
+        asked.oneshot(request).await
+    })
+}
+
+fn site_routes(astral: Arc<Astral>) -> Router {
+    let words = DefaultBodyLimit::max(BIGGEST_WORDS);
+    let quick_part = "/site/notes/{id}/{part}";
+    let entrance = Router::new()
+        .route("/site/code/look", post(site_sign_in::look))
+        .route("/site/code/picture", post(site_sign_in::picture))
+        .route("/site/code/take", post(site_sign_in::take))
+        .route("/site/code/wait", post(site_sign_in::wait))
+        .route("/site/sign-in", get(site_sign_in::start))
+        .route(site::BACK, get(site_sign_in::back))
+        .layer(within(LONGEST))
+        .layer(from_fn(to_the_end))
+        .layer(from_fn_with_state(astral.clone(), limit));
+    Router::new()
+        .route("/site/sign-out", post(site_sign_in::sign_out))
+        .route("/site/me", get(site_sign_in::me))
+        .route("/site/me/picture/{version}", get(site_sign_in::my_picture))
+        .route("/site/me/own", post(look::own))
+        .route("/site/look", get(look::look))
+        .route("/site/themes/{key}", get(look::theme))
+        .route("/site/wallpapers/{mark}", get(wallpapers::visit))
+        .route("/site/notes", get(quick::list))
+        .route("/site/notes/now", post(quick::where_are))
+        .route(
+            "/site/notes/{id}",
+            put(quick::begin).delete(quick::take_back).layer(words),
+        )
+        .route("/site/news", get(pages::open))
+        // An open page has already been answered by the time this could cut it.
+        .layer(within(LONGEST))
+        .merge(
+            Router::new()
+                .route(quick_part, put(quick::put))
+                .layer(within(LONGEST_FILE)),
+        )
+        .layer(from_fn(to_the_end))
+        .layer(from_fn_with_state(astral.clone(), at_home))
+        .merge(entrance)
+        // The page itself is many small files, all at once.
+        .route("/", get(site::front))
+        .route("/site/{name}", get(site::part))
+        .layer(from_fn_with_state(astral.clone(), guard))
+        .with_state(astral)
+}
+
 fn routes(astral: Arc<Astral>) -> Router {
+    let words = DefaultBodyLimit::max(BIGGEST_WORDS);
+    let theirs = Router::new()
+        .route(DEVICES, get(devices::list))
+        .route(&format!("{DEVICES}/{{id}}"), delete(devices::sign_out))
+        .route(THEMES, post(themes::change).layer(words))
+        .route(&format!("{THEMES}/{{key}}"), get(themes::read))
+        .route(&format!("{WALLPAPERS}/{{mark}}"), get(wallpapers::get))
+        .route(QUICK, post(quick::next))
+        .route(&format!("{QUICK}/{{id}}/{GOT}"), post(quick::got))
+        .layer(within(LONGEST))
+        .merge(
+            Router::new()
+                .route(
+                    &format!("{PICTURES}/{{person}}/{{version}}"),
+                    get(pictures::get),
+                )
+                .layer(within(LONGEST_PICTURE)),
+        )
+        .merge(
+            Router::new()
+                .route(&format!("{QUICK}/{{id}}/{{part}}"), get(quick::file))
+                .route(
+                    &format!("{MESSAGE_FILES}/{{friend}}/{{version}}"),
+                    get(message_files::get),
+                )
+                .layer(within(LONGEST_FILE)),
+        )
+        .layer(from_fn_with_state(astral.clone(), at_home));
     Router::new()
         .route("/health", get(health))
+        .route(PHONE_CODE, post(devices::show).delete(devices::hide))
+        .route(PHONE_DIGITS, post(devices::digits))
         .route(SIGN_IN, get(sign_in::start))
         .route("/sign-in/back", get(sign_in::back))
         .route(CLAIM, post(sign_in::claim))
@@ -208,25 +349,22 @@ fn routes(astral: Arc<Astral>) -> Router {
         .merge(
             Router::new()
                 .route(&format!("{PICTURES}/{{what}}"), put(pictures::put))
-                .route(
-                    &format!("{PICTURES}/{{person}}/{{version}}"),
-                    get(pictures::get),
-                )
                 .route(MESSAGE_PICTURES, put(message_files::put_picture))
+                .route(
+                    &format!("{THEMES}/{{key}}/{{which}}/{{mark}}"),
+                    put(wallpapers::put),
+                )
                 .layer(within(LONGEST_PICTURE)),
         )
         .merge(
             Router::new()
                 .route(MESSAGE_FILES, put(message_files::put))
-                .route(
-                    &format!("{MESSAGE_FILES}/{{friend}}/{{version}}"),
-                    get(message_files::get),
-                )
                 .layer(within(LONGEST_FILE)),
         )
+        .layer(from_fn_with_state(astral.clone(), limit))
+        .merge(theirs)
         .layer(from_fn(to_the_end))
         .layer(DefaultBodyLimit::max(BIGGEST))
-        .layer(from_fn_with_state(astral.clone(), limit))
         .with_state(astral)
 }
 

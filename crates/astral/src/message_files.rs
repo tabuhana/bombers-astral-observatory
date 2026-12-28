@@ -32,7 +32,7 @@ type Went = Result<Result<Json<Uploaded>, StatusCode>, Problem>;
 
 /// Takes a picture for a message that is about to be written. The body is the file.
 pub async fn put_picture(State(astral): State<Arc<Astral>>, session: Session, body: Body) -> Went {
-    let Some((bucket, seal)) = open_now(&astral) else {
+    let Some((bucket, seal)) = astral.closed_bucket() else {
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     };
     let made = match astral.pictures.make(body, DOTS, LARGEST_PICTURE).await? {
@@ -50,7 +50,7 @@ pub async fn put_picture(State(astral): State<Arc<Astral>>, session: Session, bo
 
 /// The same for any other file. Nothing ever looks at what's in it.
 pub async fn put(State(astral): State<Arc<Astral>>, session: Session, body: Body) -> Went {
-    let Some((bucket, seal)) = open_now(&astral) else {
+    let Some((bucket, seal)) = astral.closed_bucket() else {
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     };
     let _turn = astral.pictures.files.acquire().await?;
@@ -73,10 +73,6 @@ struct New {
     ends: &'static str,
     dots: Option<(u32, u32)>,
     bytes: Vec<u8>,
-}
-
-fn open_now(astral: &Astral) -> Option<(&Bucket, &Arc<Seal>)> {
-    astral.pictures.bucket.as_ref().zip(astral.messages.seal())
 }
 
 async fn keep(astral: &Astral, bucket: &Bucket, seal: &Seal, me: String, new: New) -> Went {
@@ -125,7 +121,7 @@ pub async fn get(
     let Some(file) = file.await? else {
         return Ok(StatusCode::NOT_FOUND.into_response());
     };
-    let Some((bucket, seal)) = open_now(&astral) else {
+    let Some((bucket, seal)) = astral.closed_bucket() else {
         return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
     };
     let turn = match kind {

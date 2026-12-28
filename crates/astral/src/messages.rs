@@ -232,9 +232,9 @@ impl Astral {
     }
 
     /// The same for someone who starts watching. Nothing about a chat comes before it.
-    pub(crate) async fn watch(&self, person: &str, out: &Arc<Out>) -> Result<()> {
+    pub(crate) async fn watch(&self, person: &str, device: &str, out: &Arc<Out>) -> Result<()> {
         let _turn = self.messages.telling.lock().await;
-        self.news.watch(person, out.clone());
+        self.news.watch(person, device, out.clone());
         self.send_chats(person, Some(out)).await
     }
 

@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use shared::{
-    Chat, DirectWith, Do, Friends, FromAstral, LARGEST_FILE, LookUp, Near, News, Outbox, ToAstral,
-    Told, Unsent, Uploaded, With, safe_name,
+    Chat, DirectWith, Do, Friends, FromAstral, LARGEST_FILE, LookUp, Near, News, Outbox, Themes,
+    ToAstral, Told, Unsent, Uploaded, With, safe_name,
 };
 use tokio::fs;
 use tokio::sync::{Notify, oneshot, watch};
@@ -40,12 +40,17 @@ struct Now {
     last: u32,
     /// None while Astral can't be reached.
     line: Option<Arc<ToSend>>,
-    /// These two are None until Astral says them, and stay when it's gone.
+    /// These four are None until Astral says them, and stay when it's gone.
     friends: Option<Friends>,
     chats: Option<Chats>,
+    themes: Option<Themes>,
+    /// How many quick notes can be fetched.
+    notes: Option<u32>,
     /// Whether they are from this line.
     friends_new: bool,
     chats_new: bool,
+    themes_new: bool,
+    notes_new: bool,
     recent: Recent,
     direct: Vec<DirectWith>,
     unsent: ToWrite,
@@ -78,8 +83,12 @@ impl Screens {
             line: None,
             friends: None,
             chats: None,
+            themes: None,
+            notes: None,
             friends_new: false,
             chats_new: false,
+            themes_new: false,
+            notes_new: false,
             recent: Recent::default(),
             direct: Vec::new(),
             unsent: ToWrite::read(folder),
@@ -110,6 +119,16 @@ impl Screens {
             tell(&shows, &chats.news());
             tell(&shows, &now.waiting());
         }
+        if let Some(themes) = &now.themes
+            && (now.themes_new || !connected)
+        {
+            tell(&shows, &News::Themes(themes.clone()));
+        }
+        if let Some(waiting) = now.notes
+            && (now.notes_new || !connected)
+        {
+            tell(&shows, &News::Notes { waiting });
+        }
         let with = now.direct.clone();
         tell(&shows, &News::Direct { with });
         now.screens.insert(number, shows.clone());
@@ -124,6 +143,8 @@ impl Screens {
         let mut now = self.now();
         now.friends_new = false;
         now.chats_new = false;
+        now.themes_new = false;
+        now.notes_new = false;
         now.tell(&News::Line { connected: true });
         send(&line, &ToAstral::Friends);
         now.line = Some(line);
@@ -172,6 +193,26 @@ impl Screens {
                 }
             }
             FromAstral::Writing { friend } => now.tell(&News::Writing { friend }),
+            FromAstral::Phone {
+                asking,
+                device,
+                until,
+            } => now.tell(&News::Phone {
+                asking,
+                device,
+                until,
+            }),
+            FromAstral::Devices { new } => now.tell(&News::Devices { new }),
+            FromAstral::Themes(themes) => {
+                now.tell(&News::Themes(themes.clone()));
+                now.themes = Some(themes);
+                now.themes_new = true;
+            }
+            FromAstral::Quick { waiting } => {
+                now.tell(&News::Notes { waiting });
+                now.notes = Some(waiting);
+                now.notes_new = true;
+            }
             FromAstral::Told { ask, told } => now.told(ask, told),
             // The rest is for programs that play.
             _ => {}
