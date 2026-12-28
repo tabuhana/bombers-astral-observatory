@@ -1,13 +1,17 @@
 //! A real Astral and a real `cup` for each person, all friends, for trying a game's own
 //! side. To start it: `cargo test -p cup --test table`, with other names after `--`.
+//! Bombers can be tried with it too: started with `CUP_HOME` and `CUP_ASTRAL` as somebody's
+//! `home` and `astral` say, it meets that person's `cup`. `site` is the website, with the
+//! page from the folder `TEST_PAGE` if that is given.
 //!
 //! In, a line each:
 //!   {"who":"Anju","play":{"do":"watch"}}
 //!   {"who":"Anju","do":"cut"}      the line breaks. `pull`: nothing passes. `mend`: it's back
 //!   {"who":"Anju","do":"close"}    their program closes. `open`: it's there again
 //!   {"do":"stop"}                  Astral stops. `start`: it's there again
-//! Out, a line each:
-//!   {"people":[{"name":"Anju","id":"..."}]}    once, when everyone is there
+//! Out, a line each, after what `cup` says while everyone signs in, which isn't JSON:
+//!   {"site":"http://localhost:...","people":[{"name":"Anju","id":"...","home":"...",
+//!    "astral":"..."}]}           once, when everyone is there
 //!   {"who":"Anju","heard":{"says":"line","connected":true}}
 //!   {"who":"Anju","closed":true}   their `cup` closed the pipe
 //!   {"did":"cut"}                  after each `do`
@@ -73,7 +77,12 @@ async fn main() -> Result<()> {
             computer.cup.act(Act::Accept, friend).await?;
         }
         let known = fake.store.find(discord).await?.context("not signed up")?;
-        told.push(json!({ "name": name, "id": known.id }));
+        told.push(json!({
+            "name": name,
+            "id": known.id,
+            "home": computer.cup.home.folder,
+            "astral": cable.address,
+        }));
         let person = Person {
             computer,
             cable,
@@ -81,7 +90,7 @@ async fn main() -> Result<()> {
         };
         people.insert(name.clone(), person);
     }
-    tell(json!({ "people": told }));
+    tell(json!({ "site": fake.site("/"), "people": told }));
     for (name, person) in &mut people {
         person.open(name).await?;
     }
