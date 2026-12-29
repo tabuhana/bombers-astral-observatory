@@ -8,6 +8,8 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
+use crate::fingerprint;
+
 /// The `Sealed` list, and with a file's name after it, that file.
 pub const LIBRARY: &str = "/library";
 /// The list's name in its bucket, and where the files are.
@@ -93,6 +95,9 @@ pub struct Version {
     pub size: u64,
     /// The size of what's in it.
     pub room: u64,
+    /// What `inside` says of its files, so that they can be checked again later.
+    #[serde(default)]
+    pub inside: String,
     /// The oldest Bombers it works with.
     pub bombers: u32,
     /// The oldest of each that works with it.
@@ -117,6 +122,15 @@ pub struct Need {
 pub enum Missing {
     NotThere,
     NewerBombers,
+}
+
+/// The same for the same files only. Each has its path, with `/`, and its SHA-256.
+pub fn inside(files: &BTreeMap<String, String>) -> String {
+    let all: String = files
+        .iter()
+        .map(|(path, hash)| format!("{hash} {path}\n"))
+        .collect();
+    fingerprint(all)
 }
 
 impl List {
@@ -269,6 +283,7 @@ mod tests {
             source: None,
             back: false,
             gone: false,
+            inside: String::new(),
         }
     }
 

@@ -113,6 +113,7 @@ impl Library {
             file: packed.file,
             size: packed.zip.len() as u64,
             room: packed.files.iter().map(|(_, size)| size).sum(),
+            inside: packed.inside,
             bombers,
             needs,
             source,

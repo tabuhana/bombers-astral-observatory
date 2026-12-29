@@ -12,6 +12,7 @@ pub const ADDRESS: &str = "CUP_ASTRAL";
 const SIGN: &str = "cup.on";
 
 /// Where `cup` keeps its things, and which Astral it talks to.
+#[derive(Clone)]
 pub struct Home {
     pub folder: PathBuf,
     pub astral: Url,
@@ -25,6 +26,11 @@ impl Home {
                 .context("this computer has no data folder")?
                 .join("communion"),
         };
+        Self::at(folder)
+    }
+
+    /// In this folder and no other.
+    pub fn at(folder: PathBuf) -> Result<Self> {
         let astral = std::env::var(ADDRESS).unwrap_or_else(|_| ASTRAL.to_string());
         Self::new(folder, &astral)
     }
@@ -53,12 +59,16 @@ impl Home {
 
     /// Held by the one `cup` that is on. None when another has it.
     pub fn claim(&self) -> Result<Option<File>> {
-        let file = File::create(self.folder.join("cup.lock"))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error.into()),
-        }
+        claim(&self.folder)
+    }
+}
+
+pub fn claim(folder: &Path) -> Result<Option<File>> {
+    let file = File::create(folder.join("cup.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
     }
 }
 

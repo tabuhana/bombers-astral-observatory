@@ -42,7 +42,7 @@ struct Picked {
 }
 
 struct Screen<'a> {
-    says: &'a dyn Fn(String),
+    says: &'a (dyn Fn(String) + Sync),
     signs_in: bool,
     picks: Mutex<UnboundedReceiver<String>>,
 }
@@ -77,7 +77,7 @@ impl Cup {
     pub async fn on_in_lines(
         &self,
         hears: impl AsyncBufRead + Unpin,
-        says: &dyn Fn(String),
+        says: &(dyn Fn(String) + Sync),
         signs_in: bool,
         with: Option<u32>,
     ) -> bool {

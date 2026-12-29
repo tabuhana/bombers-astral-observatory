@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use cup::{Answer, Ask, Cup, Home, Keys, ask};
+use cup::{Answer, Ask, Communion, Cup, Home, Keys, Stays, ask};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
@@ -30,11 +30,17 @@ impl Keys for Memory {
     }
 }
 
+/// In `within.rs` nothing stays behind `cup`: it is typed next to a program that has
+/// Communion in it.
+pub const WITHIN: bool = matches!(env!("CARGO_CRATE_NAME").as_bytes(), b"within");
+
 /// Someone's computer. Whatever happens in a test, no `cup` is left on.
 pub struct Computer {
     pub cup: Arc<Cup>,
     pub keys: Arc<Memory>,
     pub shown: Arc<AtomicUsize>,
+    /// None when `cup` stays on by itself.
+    pub communion: Option<Communion>,
     _folder: TempDir,
 }
 
@@ -52,10 +58,19 @@ impl Computer {
         let keys = Arc::new(Memory::default());
         let shown = Arc::new(AtomicUsize::default());
         let count = shown.clone();
+        let home = Home::new(home, astral).unwrap();
+        let communion = WITHIN.then(|| {
+            let show = Box::new(|_: &str| panic!("it signed in by itself"));
+            let communion = Communion::with(home.clone(), keys.clone(), show);
+            communion.unwrap().expect("another has the folder")
+        });
         let cup = Cup {
-            home: Home::new(home, astral).unwrap(),
+            home,
             keys: keys.clone(),
-            program: env!("CARGO_BIN_EXE_cup").into(),
+            stays: match WITHIN {
+                true => Stays::There,
+                false => Stays::Behind(env!("CARGO_BIN_EXE_cup").into()),
+            },
             show: Box::new(move |page| {
                 count.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(reqwest::get(page.to_string()));
@@ -67,6 +82,7 @@ impl Computer {
             cup: Arc::new(cup),
             keys,
             shown,
+            communion,
             _folder: folder,
         }
     }
@@ -97,6 +113,10 @@ impl Computer {
 
 impl Drop for Computer {
     fn drop(&mut self) {
+        // It ends with the test, and couldn't answer from here.
+        if self.communion.is_some() {
+            return;
+        }
         let cup = self.cup.clone();
         let off = move || Runtime::new().unwrap().block_on(cup.off());
         let _ = std::thread::spawn(off).join();

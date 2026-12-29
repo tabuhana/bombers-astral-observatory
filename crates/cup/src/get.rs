@@ -22,7 +22,7 @@ use crate::unpack::unpack;
 
 // What is half there. A fetch that ended goes on from it.
 const COMING: &str = ".coming";
-const SEEN: &str = "library.json";
+pub const SEEN: &str = "library.json";
 const CONNECT: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_secs(30);
 // With a list from before, nobody waits long for a newer one.
@@ -87,6 +87,21 @@ pub struct Get {
     pub bombers: u32,
     /// Only says what the newest is.
     pub check: bool,
+}
+
+/// Whose seal counts. Only one made for trying things takes others than those built in.
+pub fn library_keys() -> LibraryKeys {
+    let tried = |name| match cfg!(debug_assertions) {
+        true => std::env::var(name).ok(),
+        false => None,
+    };
+    match tried("CUP_LIBRARY_KEY") {
+        Some(key) => LibraryKeys {
+            key,
+            spare: tried("CUP_LIBRARY_SPARE"),
+        },
+        None => LibraryKeys::built_in(),
+    }
 }
 
 type Tell<'a> = &'a (dyn Fn(Told) + Sync);
@@ -437,7 +452,7 @@ impl<'a> Progress<'a> {
     }
 }
 
-fn open(text: &str, keys: &LibraryKeys) -> Option<Opened> {
+pub fn open(text: &str, keys: &LibraryKeys) -> Option<Opened> {
     let sealed: Sealed = serde_json::from_str(text).ok()?;
     sealed.open_with(keys)
 }
@@ -450,18 +465,21 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 async fn hash(part: PathBuf) -> Result<String, Not> {
-    let hash = spawn_blocking(move || {
-        let mut part = File::open(part)?;
-        let mut hash = Sha256::new();
-        let mut some = vec![0; 64 * 1024];
-        loop {
-            match part.read(&mut some)? {
-                0 => return std::io::Result::Ok(hash.finalize()),
-                size => hash.update(&some[..size]),
-            }
+    let hash = spawn_blocking(move || hash_of(&part));
+    Ok(hash.await.map_err(|_| broken())??)
+}
+
+pub fn hash_of(file: &Path) -> std::io::Result<String> {
+    let mut file = File::open(file)?;
+    let mut hash = Sha256::new();
+    let mut some = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut some)? {
+            0 => break,
+            size => hash.update(&some[..size]),
         }
-    });
-    let hash = hash.await.map_err(|_| broken())??;
+    }
+    let hash = hash.finalize();
     Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 

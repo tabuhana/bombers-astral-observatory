@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, FileType};
 use std::io::{Cursor, Write};
 use std::path::{Component, Path};
 
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
+use shared::inside;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -16,6 +17,7 @@ pub struct Packed {
     pub file: String,
     /// What's in it, and how big each is.
     pub files: Vec<(String, u64)>,
+    pub inside: String,
 }
 
 /// The same files always make the same zip.
@@ -37,17 +39,27 @@ pub fn pack(new: &New) -> Result<Packed> {
     }
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let mut files = Vec::new();
+    let mut hashes = BTreeMap::new();
     for name in names {
         let bytes = fs::read(folder.join(&name))?;
         let how = SimpleFileOptions::default().large_file(bytes.len() > u32::MAX as usize);
         zip.start_file(&name, how)?;
         zip.write_all(&bytes)?;
+        hashes.insert(name.clone(), hash(&bytes));
         files.push((name, bytes.len() as u64));
     }
     let zip = zip.finish()?.into_inner();
-    let hash = Sha256::digest(&zip);
-    let file = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(Packed { zip, file, files })
+    Ok(Packed {
+        file: hash(&zip),
+        inside: inside(&hashes),
+        zip,
+        files,
+    })
+}
+
+fn hash(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn gather(folder: &Path, above: &str, names: &mut BTreeSet<String>) -> Result<()> {
