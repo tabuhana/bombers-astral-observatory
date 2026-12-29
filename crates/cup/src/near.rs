@@ -6,7 +6,6 @@ use std::sync::Arc;
 use anyhow::Result;
 use serde::de::DeserializeOwned;
 use shared::{Call, CallHeard, Heard, News, Outbox, Play};
-use tokio::runtime::Handle;
 
 use crate::programs::Programs;
 use crate::staying::Staying;
@@ -17,7 +16,6 @@ pub struct Near<S, H, K: PartialEq> {
     number: u32,
     hears: Arc<Outbox<K>>,
     close: fn(&Programs, u32),
-    threads: Handle,
     words: PhantomData<fn(S) -> H>,
 }
 
@@ -28,13 +26,11 @@ impl<S, H: DeserializeOwned, K: PartialEq> Near<S, H, K> {
         close: fn(&Programs, u32),
     ) -> Self {
         let (number, hears) = open(&staying.programs);
-        let threads = Handle::current();
         Self {
             staying,
             number,
             hears,
             close,
-            threads,
             words: PhantomData,
         }
     }
@@ -52,7 +48,6 @@ impl<S, H: DeserializeOwned, K: PartialEq> Near<S, H, K> {
 
 impl<S, H, K: PartialEq> Drop for Near<S, H, K> {
     fn drop(&mut self) {
-        let _in = self.threads.enter();
         (self.close)(&self.staying.programs, self.number);
     }
 }
@@ -71,7 +66,6 @@ impl Near<Play, Heard, String> {
     }
 
     pub fn say(&self, play: Play) {
-        let _in = self.threads.enter();
         self.staying.programs.talks.asked(self.number, play);
     }
 }
@@ -83,7 +77,6 @@ impl Near<Call, CallHeard, ()> {
     }
 
     pub fn say(&self, call: Call) {
-        let _in = self.threads.enter();
         self.staying.programs.calls.asked(self.number, call);
     }
 }

@@ -202,6 +202,11 @@ impl From<Told> for Answer {
     }
 }
 
+/// Whether there is a door at all.
+pub async fn is_there(home: &Home) -> bool {
+    !matches!(reach(home).await, Ok(None))
+}
+
 async fn reach(home: &Home) -> Result<Option<Stream>> {
     match Stream::connect(name(home)?).await {
         Ok(talk) => Ok(Some(talk)),

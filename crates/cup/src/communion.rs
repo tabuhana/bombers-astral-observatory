@@ -1,10 +1,12 @@
 //! Communion inside another program, which calls it directly.
 
 use std::sync::Arc;
+use std::thread;
 
 use anyhow::{Context, Result, bail};
 use shared::{Call, CallHeard, Heard, News, Play};
-use tokio::runtime::{Builder, Runtime};
+use tokio::runtime::{Builder, Handle};
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::get::library_keys;
@@ -23,20 +25,36 @@ pub struct Communion {
     threads: Threads,
 }
 
-struct Threads(Option<Runtime>);
+/// They go on until the house on them is empty. None of that holds up whoever lets go.
+struct Threads {
+    handle: Handle,
+    over: Option<oneshot::Sender<Arc<House>>>,
+}
 
 impl Threads {
     fn new() -> Result<Self> {
         let threads = Builder::new_multi_thread()
             .worker_threads(2)
-            .thread_name("communion")
+            .thread_name(NAME)
             .enable_all()
-            .build();
-        Ok(Self(Some(threads.context("there are no threads left")?)))
-    }
-
-    fn runtime(&self) -> &Runtime {
-        self.0.as_ref().expect("only dropping takes it")
+            .build()
+            .context(NO_THREADS)?;
+        let handle = threads.handle().clone();
+        let (over, is_over) = oneshot::channel::<Arc<House>>();
+        let keeps = move || {
+            threads.block_on(async {
+                if let Ok(house) = is_over.await {
+                    house.ends().await;
+                }
+            });
+            threads.shutdown_background();
+        };
+        let keeper = thread::Builder::new().name(NAME.to_string());
+        keeper.spawn(keeps).context(NO_THREADS)?;
+        Ok(Self {
+            handle,
+            over: Some(over),
+        })
     }
 
     /// Whoever stops waiting for it ends it. None when something in it broke.
@@ -45,20 +63,13 @@ impl Threads {
         work: impl Future<Output = T> + Send + 'static,
     ) -> Option<T> {
         let mut works = JoinSet::new();
-        works.spawn_on(work, self.runtime().handle());
+        works.spawn_on(work, &self.handle);
         works.join_next().await?.ok()
     }
 }
 
-impl Drop for Threads {
-    fn drop(&mut self) {
-        // Waiting for them isn't allowed where others wait for tasks.
-        if let Some(threads) = self.0.take() {
-            threads.shutdown_background();
-        }
-    }
-}
-
+const NAME: &str = "communion";
+const NO_THREADS: &str = "Communion got no threads";
 const BROKE: &str = "Something in Communion broke";
 
 /// Shows someone their friends.
@@ -82,7 +93,7 @@ impl Communion {
         show: Box<dyn Fn(&str) + Send + Sync>,
     ) -> Result<Option<Self>> {
         let threads = Threads::new()?;
-        let _in = threads.runtime().enter();
+        let _in = threads.handle.enter();
         let Some(house) = House::open(home.clone(), keys.clone())? else {
             return Ok(None);
         };
@@ -169,13 +180,15 @@ impl Communion {
 
     fn opens<T>(&self, open: impl FnOnce(Arc<Staying>) -> T) -> Option<T> {
         let staying = self.house.on.borrow().clone()?;
-        let _in = self.threads.runtime().enter();
         Some(open(staying))
     }
 }
 
 impl Drop for Communion {
     fn drop(&mut self) {
-        self.house.close();
+        self.house.hangs_up();
+        if let Some(over) = self.threads.over.take() {
+            let _ = over.send(self.house.clone());
+        }
     }
 }
