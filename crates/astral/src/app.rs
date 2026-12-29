@@ -307,6 +307,7 @@ fn site_routes(astral: Arc<Astral>) -> Router {
         .route("/friends/{id}", get(site::front))
         .route("/quick", get(site::front))
         .route("/me", get(site::front))
+        .route("/search", get(site::front))
         .route("/site/{name}", get(site::part))
         .fallback(async || NOTHING_HERE)
         .layer(from_fn_with_state(astral.clone(), guard))
