@@ -1,6 +1,6 @@
 // Opens the site without internet. MARK is another one whenever a file is, so all of them always go together.
-const MARK = "c008642c461f3ff4";
-const FILES = ["/","/site/Find-g0z5s5ef.js","/site/Find-gairnipi.css","/site/Found-b5v5y8rg.js","/site/Found-d4z8mfnp.css","/site/Place-cd4l3bg7.js","/site/Place-e2x3sr25.js","/site/first.js","/site/icon-256.png","/site/icon-64.png","/site/index-ghah3tqm.js","/site/index-hl9q8uc2.css"];
+const MARK = "47e59321b5134e76";
+const FILES = ["/","/site/Find-bjdl36gc.js","/site/Find-ca1lby51.css","/site/Found-c94kg89c.js","/site/Found-d4z8mfnp.css","/site/Place-hawmyons.js","/site/Place-mhrwcwt2.js","/site/first.js","/site/icon-256.png","/site/icon-64.png","/site/index-bsf1pttv.css","/site/index-c9febj1j.js"];
 
 const CACHE = `site-${MARK}`;
 
