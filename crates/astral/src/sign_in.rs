@@ -6,7 +6,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
-use shared::{Back, Claim, Claimed, Device, Start, fingerprint, good_name};
+use shared::{Back, Claim, Claimed, Device, Kind, Start, fingerprint, good_name};
 
 use crate::app::Astral;
 use crate::discord::Account;
@@ -73,6 +73,9 @@ pub async fn claim(
     State(astral): State<Arc<Astral>>,
     Json(claim): Json<Claim>,
 ) -> Result<Response, Problem> {
+    if claim.device.kind == Kind::Other {
+        return Ok(StatusCode::BAD_REQUEST.into_response());
+    }
     let waiting = astral.waiting.take(&claim.code);
     let Some(waiting) = waiting.filter(|waiting| waiting.proof == fingerprint(&claim.secret))
     else {

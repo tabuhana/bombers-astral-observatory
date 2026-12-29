@@ -24,6 +24,9 @@ pub enum Kind {
     Phone,
     /// One on a computer.
     Browser,
+    /// Newer than whoever reads it. Nobody signs in as that.
+    #[serde(other)]
+    Other,
 }
 
 impl Device {
@@ -44,6 +47,7 @@ impl Kind {
             Self::Laptop => "laptop",
             Self::Phone => "phone",
             Self::Browser => "browser",
+            Self::Other => "other",
         }
     }
 
@@ -121,6 +125,17 @@ mod tests {
             assert_eq!(word, format!("\"{}\"", kind.word()));
         }
         assert_eq!(Kind::called("fridge"), None);
+    }
+
+    #[test]
+    fn a_kind_from_later_on_leaves_the_list_readable() {
+        let list = r#"[{"id":"a1","name":"Hall","kind":"fridge","since":1,"used":2,"here":false},
+            {"id":"a2","name":"Inn","kind":"pc","since":1,"used":2,"here":true}]"#;
+        let list: Vec<SignedIn> = serde_json::from_str(list).unwrap();
+        let kinds = list.iter().map(|one| one.device.kind);
+
+        assert!(kinds.eq([Kind::Other, Kind::Pc]));
+        assert!(!Kind::Other.browses());
     }
 
     #[test]

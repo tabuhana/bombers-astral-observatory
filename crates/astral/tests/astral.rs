@@ -58,6 +58,23 @@ async fn claim_as(fake: &Fake, code: &str, secret: &str, name: Option<&str>) -> 
     asked.send().await.unwrap()
 }
 
+#[tokio::test]
+async fn nobody_signs_in_on_something_unknown() {
+    let fake = Fake::start().await;
+    let code = approve(&fake, "mine").await.unwrap();
+    let device = serde_json::json!({ "name": "Hall", "kind": "fridge" });
+    let claims = serde_json::json!({ "code": code, "secret": "mine", "device": device });
+    let asked = browser().post(fake.url(CLAIM)).json(&claims);
+    assert_eq!(
+        asked.send().await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // The code is still good.
+    let claimed = claim(&fake, &code, "mine").await;
+    assert_eq!(claimed.status(), StatusCode::OK);
+}
+
 /// Someone new, up to where they pick a name.
 async fn new_here(fake: &Fake) -> String {
     let (code, suggested) = asked_for_a_name(fake).await;
