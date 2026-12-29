@@ -32,6 +32,29 @@ async function run(store, mode, what) {
 	});
 }
 
+const changes = { count: 0, going: new Set() };
+function change(store, what) {
+	const done = run(store, "readwrite", what);
+	// Pieces come all the time while recording, and nobody reads them all.
+	if (store === "pieces") return done;
+	changes.count++;
+	changes.going.add(done);
+	const over = () => changes.going.delete(done);
+	done.then(over, over);
+	return done;
+}
+
+/// What is kept, read once nothing of this page is on its way there, and again if something was written meanwhile. Otherwise
+/// what was written just then would be taken for gone. `then` gets it at once, before anything else can happen.
+export async function steady(read, then) {
+	for (;;) {
+		while (changes.going.size) await Promise.allSettled(changes.going);
+		const { count } = changes;
+		const what = await read();
+		if (count === changes.count) return then(what);
+	}
+}
+
 const named = (key) => JSON.stringify(key);
 const keyOf = (store, thing) => (Array.isArray(KEYS[store]) ? KEYS[store].map((name) => thing[name]) : thing[KEYS[store]]);
 
@@ -44,12 +67,12 @@ export async function all(store) {
 }
 
 export async function put(store, thing) {
-	if (kept) await run(store, "readwrite", (to) => to.put(thing));
+	if (kept) await change(store, (to) => to.put(thing));
 	else memory[store].set(named(keyOf(store, thing)), thing);
 }
 
 export async function drop(store, key) {
-	if (kept) await run(store, "readwrite", (from) => from.delete(key));
+	if (kept) await change(store, (from) => from.delete(key));
 	else memory[store].delete(named(key));
 }
 
@@ -60,7 +83,7 @@ export async function allOf(store, id) {
 }
 
 export async function dropOf(store, id) {
-	if (kept) return run(store, "readwrite", (from) => from.delete(IDBKeyRange.bound([id, 0], [id, Infinity])));
+	if (kept) return change(store, (from) => from.delete(IDBKeyRange.bound([id, 0], [id, Infinity])));
 	for (const [name, thing] of memory[store]) if (keyOf(store, thing)[0] === id) memory[store].delete(name);
 }
 
@@ -81,5 +104,5 @@ export async function clear(who, { butUnsent = false } = {}) {
 		await drop("notes", note.id);
 	}
 	for (const { name } of await all("things")) if (!butUnsent || name !== "recording") await drop("things", name);
-	if (!butUnsent) await run("pieces", "readwrite", (from) => from.clear());
+	if (!butUnsent) await change("pieces", (from) => from.clear());
 }

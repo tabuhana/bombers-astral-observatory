@@ -1,10 +1,11 @@
 import { ask, hangUp, listen, picture } from "./astral.js";
 import { away, brought, enter } from "./enter.js";
 import { fit } from "./fit.js";
+import { fresh } from "./fresh.js";
 import { refresh, setOwn, wearDefault, wearLast } from "./look.js";
 import * as notes from "./notes.js";
 import { openPage } from "./page.js";
-import { clear, get, keep, put } from "./store.js";
+import { clear, get, isKept, keep, put } from "./store.js";
 
 const LONGEST = 4000;
 let me = null;
@@ -123,5 +124,6 @@ document.addEventListener("visibilitychange", () => {
 	else if (me) listenNow();
 });
 
-if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/site/offline.js", { scope: "/" }).catch(() => {}));
+// What is only in this page's memory would be lost.
+fresh(() => isKept() && !!page?.isQuiet());
 begin();

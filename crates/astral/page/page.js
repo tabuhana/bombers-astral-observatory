@@ -3,8 +3,8 @@ import { account } from "./account.js";
 import { isReached } from "./astral.js";
 import { address, el, face, icon, logo } from "./el.js";
 import { makeLine } from "./line.js";
-import { fits, sent, takeBack, unsent } from "./notes.js";
-import { player, stopPlaying } from "./play.js";
+import { fits, isSending, sent, takeBack, unsent } from "./notes.js";
+import { isPlaying, player, stopPlaying } from "./play.js";
 import { isKept } from "./store.js";
 import { clock, day } from "./times.js";
 
@@ -52,7 +52,7 @@ export function openPage(me, { signOut }) {
 	const top = el("div.top");
 	const notSent = el("div.unsent.mat", { role: "status", hidden: true }, icon("offline", 1.1), el("span"));
 	const saying = el("div.say.mat", { role: "status", hidden: true });
-	const { line, words, close: closeLine } = makeLine({ who: me.id, say });
+	const { line, words, isQuiet, close: closeLine } = makeLine({ who: me.id, say });
 	const drawn = new Map();
 	let drawnDays = new Map();
 	let open = null;
@@ -163,6 +163,8 @@ export function openPage(me, { signOut }) {
 			me = now;
 			if (top.dataset.open === "no") drawTop();
 		},
+		/// Whether nobody would notice if the page were opened anew.
+		isQuiet: () => isQuiet() && !isPlaying() && !isSending() && top.dataset.open === "no",
 		close() {
 			closeLine();
 			clearTimeout(looking);

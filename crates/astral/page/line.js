@@ -1,7 +1,7 @@
 // The line to write in: words, photos and a recording, with one key after it that sends, or records.
 import { address, el, icon } from "./el.js";
 import { RULES, holding } from "./hold.js";
-import { MOST, add, draft, isEmpty, isRecording, remove, saveDraft, sendDraft } from "./notes.js";
+import { MOST, add, draft, isEmpty, isRecording, remove, saveDraft, sendDraft, write } from "./notes.js";
 import { photo } from "./photos.js";
 import { bar, player, stopPlaying } from "./play.js";
 import { long } from "./times.js";
@@ -10,6 +10,8 @@ import { begin, done, free, hear, letGo, release, rescued, stop, taken, throwAwa
 const LINES = 6;
 const LIVE = 24;
 const SAVE = 300;
+/// A tap is no longer than this, in ms, and moves no further, in px.
+const TAP = { long: 250, far: 10 };
 const withKeyboard = matchMedia("(hover: hover) and (pointer: fine)");
 
 export function makeLine({ who, say }) {
@@ -23,13 +25,15 @@ export function makeLine({ who, say }) {
 	const stopKey = el("button.stopk", { "aria-label": "Stop", onclick: keep }, el("i"));
 	const rec = el("div.rec", { role: "status" }, el("span.d"), time, live, slide, stopKey);
 	const field = el("div.field.mat", {}, photos, kept, words, twin, rec);
-	const chooser = el("input", { type: "file", accept: "image/*", multiple: true, onchange: chosen, "aria-label": "Photos", tabIndex: -1 });
-	const camera = el("button.rk.mat.camera", { "aria-label": "Add a photo", onclick: () => chooser.click() }, icon("camera", 1.35));
+	const chooser = el("input", { type: "file", accept: "image/*", multiple: true, onchange: chosen, oncancel: () => (isChoosing = false), "aria-label": "Photos", tabIndex: -1 });
+	const camera = el("button.rk.mat.camera", { "aria-label": "Add a photo", onclick: () => ((isChoosing = true), chooser.click()) }, icon("camera", 1.35));
 	const bin = el("button.rk.mat.bin", { "aria-label": "Throw away", onclick: throwAway }, icon("trash", 1.3));
 	const key = el("button.rk.acc.key", {}, icon("mic", 1.3), icon("send", 1.3, 2.4));
 	const lock = el("span.lockup.mat", { "aria-hidden": "true" }, icon("lock", 1.15), icon("up", 1.05));
 	const line = el("div.comp", {}, bin, camera, chooser, field, key, lock);
 	let saving = 0;
+	let isChoosing = false;
+	let taking = 0;
 
 	// Its twin is measured, unseen. Made small to be measured itself, the line would jump under Safari's cursor.
 	function grow() {
@@ -83,6 +87,7 @@ export function makeLine({ who, say }) {
 	async function takeIn(files) {
 		const room = MOST.photos - draft().files.filter((file) => file.kind === "photo").length;
 		if (files.length > room) say(`Up to ${MOST.photos} photos in one note`);
+		taking++;
 		for (const file of [...files].slice(0, room)) {
 			try {
 				await add(await photo(file));
@@ -90,11 +95,13 @@ export function makeLine({ who, say }) {
 				say("That photo can't be read");
 			}
 		}
+		taking--;
 	}
 
 	async function chosen() {
 		const files = [...chooser.files];
 		chooser.value = "";
+		isChoosing = false;
 		await takeIn(files);
 	}
 
@@ -113,14 +120,20 @@ export function makeLine({ who, say }) {
 	let isSending = false;
 	async function send() {
 		if (isSending) return;
+		// What is in the line right now goes, so nothing written after it can get in.
+		if (voice.how === "off") {
+			stopPlaying();
+			clearTimeout(saving);
+			saving = 0;
+			return sendDraft();
+		}
 		isSending = true;
 		try {
-			const wasOn = voice.how !== "off";
-			if (wasOn) await intoLine(await stop());
-			stopPlaying();
-			await saveNow();
+			await intoLine(await stop());
+			clearTimeout(saving);
+			saving = 0;
 			await sendDraft();
-			if (wasOn) done();
+			done();
 		} finally {
 			isSending = false;
 		}
@@ -169,8 +182,19 @@ export function makeLine({ who, say }) {
 		refused: () => say("The microphone isn't allowed here. The browser's settings for this page can change that"),
 	});
 
+	// Safari pushes the whole page up when a field is tapped, and only then says how high the keyboard is. Asked for by
+	// the page, it can be told not to. With words in it the tap also says where the cursor goes, so that stays Safari's.
+	let tapped = null;
+	words.addEventListener("touchstart", ({ touches: [{ clientX: x, clientY: y }], timeStamp: at }) => (tapped = { x, y, at }), { passive: true });
+	words.addEventListener("touchend", (event) => {
+		const { clientX: x, clientY: y } = event.changedTouches[0];
+		const isTap = tapped && event.timeStamp - tapped.at < TAP.long && Math.hypot(x - tapped.x, y - tapped.y) < TAP.far;
+		if (!isTap || words.value || words.readOnly || !event.cancelable || document.activeElement === words) return;
+		event.preventDefault();
+		words.focus({ preventScroll: true });
+	});
 	words.addEventListener("input", () => {
-		draft().words = words.value;
+		write(words.value);
 		clearTimeout(saving);
 		saving = setTimeout(saveNow, SAVE);
 		grow();
@@ -205,6 +229,7 @@ export function makeLine({ who, say }) {
 	return {
 		line,
 		words,
+		isQuiet: () => voice.how === "off" && !isSending && !saving && !isChoosing && !taking && document.activeElement !== words,
 		close() {
 			throwAway();
 			stopPlaying();

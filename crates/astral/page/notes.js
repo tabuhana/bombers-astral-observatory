@@ -2,7 +2,7 @@
 // "waiting" (at Astral, for the PC) or "has" (the PC has it). Its files are kept beside it until the PC has them.
 import { ask, give } from "./astral.js";
 import { forget } from "./el.js";
-import { all, allOf, drop, dropOf, get, isKept, put } from "./store.js";
+import { all, allOf, drop, dropOf, get, isKept, put, steady } from "./store.js";
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
 const AGAIN = 15000;
@@ -12,6 +12,8 @@ let who = null;
 let notes = [];
 let forgotten = [];
 let other = null;
+/// The line holds something that isn't kept yet.
+let isWritten = false;
 let again = 0;
 
 const changed = () => dispatchEvent(new Event("notes"));
@@ -19,16 +21,28 @@ const isPhoto = ({ kind }) => kind === "photo";
 export const isRecording = ({ kind }) => kind === "recording";
 
 async function read() {
-	const mine = (await all("notes")).filter((note) => note.who === who);
-	const known = new Map(notes.map((note) => [note.id, note]));
-	notes = await Promise.all(
-		mine.map(async (note) => {
-			const old = known.get(note.id);
-			const files = old?.files.length === note.files.length ? old.files : await withBytes(note);
-			return Object.assign(old ?? {}, note, { files });
-		}),
+	const mine = who;
+	const knownOf = (id) => notes.find((note) => note.id === id);
+	const whole = async (note) => {
+		const old = knownOf(note.id);
+		return { ...note, files: old?.files.length === note.files.length ? old.files : await withBytes(note) };
+	};
+	await steady(
+		async () => Promise.all((await all("notes")).filter((note) => note.who === mine).map(whole)),
+		(kept) => mine === who && takeIn(kept),
 	);
+}
+
+function takeIn(kept) {
+	const line = notes.find((note) => note.is === "draft");
+	const old = kept.find((note) => note.id === line?.id);
+	const words = line?.words ?? "";
+	const isMine = line && (isWritten || !kept.some((note) => note.is === "draft"));
+	notes = kept.map((note) => (note === old && note.is === "draft" && isMine ? line : Object.assign(notes.find(({ id }) => id === note.id) ?? {}, note)));
+	if (isMine && !old) notes.push(line);
 	notes.sort((one, two) => one.at - two.at);
+	// Another tab sent it while more was written here.
+	if (isWritten && old && old.is !== "draft" && words !== old.words) draft().words = words;
 }
 
 // What is shown is held in memory; a photo's full size stays in the store until it is sent.
@@ -42,6 +56,7 @@ const bare = (note) => ({ ...note, files: note.files.map(({ bytes, ...file }) =>
 async function save(note) {
 	// Signed out or gone meanwhile, it mustn't come back.
 	if (!notes.includes(note)) return;
+	if (note.is === "draft") isWritten = false;
 	await put("notes", bare(note));
 	other?.postMessage(who);
 }
@@ -60,6 +75,7 @@ export async function open(id) {
 
 export function close() {
 	who = null;
+	isWritten = false;
 	[notes, forgotten] = [[], []];
 	clearTimeout(again);
 	other?.close();
@@ -82,11 +98,16 @@ export function draft() {
 }
 
 export const isEmpty = (note) => !note.words.trim() && !note.files.length;
+export function write(words) {
+	draft().words = words;
+	isWritten = true;
+}
 export const saveDraft = () => (who === null ? null : save(draft()));
 
 /// `file` is { kind, type, bytes } and, for a photo, `small` to show; for a recording `seconds` and `levels`.
 export async function add({ bytes, small, ...file }) {
 	const note = draft();
+	isWritten = true;
 	const n = Math.max(-1, ...note.files.map((one) => one.n)) + 1;
 	await put("files", { note: note.id, n, bytes, small });
 	note.files.push({ ...file, n, size: bytes.byteLength, bytes: small ?? bytes });
@@ -107,9 +128,11 @@ export async function remove(file) {
 export async function sendDraft() {
 	const note = draft();
 	if (isEmpty(note)) return;
+	isWritten = false;
 	Object.assign(note, { is: "here", at: Date.now(), words: note.words.trim() });
-	await save(note);
+	// The line is empty at once, before the next word.
 	changed();
+	await save(note);
 	send();
 }
 
@@ -122,6 +145,8 @@ async function gone(note) {
 
 let going = null;
 let wanted = false;
+
+export const isSending = () => going !== null;
 
 /// Sends what isn't sent yet. Asked again while it does, it looks once more.
 export function send() {
@@ -242,7 +267,7 @@ const alone = (what) => (navigator.locks ? navigator.locks.request("back", what)
 async function intoLine(note) {
 	const files = new Map((await allOf("files", note.id)).map((file) => [file.n, file]));
 	const line = draft();
-	line.words = [note.words, line.words].filter(Boolean).join("\n");
+	write([note.words, line.words].filter(Boolean).join("\n"));
 	for (const { bytes, n, size, ...file } of note.files) if (files.has(n)) await add({ ...file, bytes: files.get(n).bytes, small: files.get(n).small });
 	await save(line);
 	await gone(note);

@@ -49,7 +49,8 @@ export function shades({ colours, items }) {
 	const flat = items === "terminal";
 	const item = flat ? has.background : apart(has.lighter_background, has.background, has.foreground, 1.1);
 	const on = lit(has, item);
-	const [red, , yellow, green, blue, magenta] = hues(has);
+	const accent = apart(has.accent, item, has.foreground, 2.6);
+	const [, , yellow, green, blue, magenta] = hues(has);
 	return {
 		plate: [has.background, 1],
 		item: [item, 1],
@@ -57,10 +58,10 @@ export function shades({ colours, items }) {
 		ink_soft: [apart(has.dark_foreground, item, has.foreground, 4.5), 1],
 		well: items === "glass" ? [has.foreground, 0.07] : [blend(item, on, 0.42), 1],
 		edge: flat ? [apart(has.muted, item, has.foreground, 1.7), 1] : [has.foreground, 0.16],
-		accent: [has.accent, 1],
-		on_accent: [inkOn(has.accent), 1],
-		red: [red, 1],
-		on_red: [inkOn(red), 1],
+		accent: [accent, 1],
+		on_accent: [inkOn(accent), 1],
+		red: [has.red, 1],
+		on_red: [inkOn(has.red), 1],
 		yellow: [yellow, 1],
 		green: [green, 1],
 		blue: [blue, 1],

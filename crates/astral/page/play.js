@@ -54,3 +54,4 @@ export function player({ bytes, type, seconds, levels = [] }) {
 }
 
 export const stopPlaying = () => playing?.();
+export const isPlaying = () => playing !== null;
