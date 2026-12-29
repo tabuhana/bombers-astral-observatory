@@ -143,6 +143,10 @@ impl House {
     }
 
     pub(crate) fn close(&self) {
+        // What ends below can't tell those who still listen any more.
+        if let Some(staying) = self.on.send_replace(None) {
+            staying.is_gone();
+        }
         for work in self.works().drain(..) {
             work.abort();
         }
