@@ -1,0 +1,9 @@
+[Unit]
+Description=What is new on today's server, every five minutes
+
+[Timer]
+OnActiveSec=5min
+OnUnitInactiveSec=5min
+
+[Install]
+WantedBy=timers.target

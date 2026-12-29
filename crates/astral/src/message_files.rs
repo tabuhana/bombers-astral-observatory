@@ -23,11 +23,12 @@ use crate::chats::{chat_of, find, may_read};
 use crate::person::Someone;
 use crate::pictures::{NEVER_CAME, NotMade, shown};
 use crate::problem::Problem;
+use crate::remake::Made;
 use crate::seal::Seal;
 use crate::space::{no_room, space};
 use crate::store::{Store, now, whole};
 
-const DOTS: u32 = 2048;
+pub(crate) const DOTS: u32 = 2048;
 const ANY: &str = "application/octet-stream";
 
 type Went = Result<Result<Json<Uploaded>, StatusCode>, Problem>;
@@ -46,12 +47,14 @@ pub async fn put_picture<S: Someone>(
         Err(NotMade::TooLarge) => return Ok(Err(StatusCode::PAYLOAD_TOO_LARGE)),
         Err(NotMade::Wrong(why)) => return Ok(Ok(Json(Uploaded::Wrong { why }))),
     };
-    let new = New {
-        ends: made.ends,
-        dots: Some((made.wide, made.high)),
-        bytes: made.bytes,
-    };
-    keep(&astral, bucket, seal, someone.person().id, new).await
+    keep(
+        &astral,
+        bucket,
+        seal,
+        someone.person().id,
+        New::picture(made),
+    )
+    .await
 }
 
 /// The same for any other file. Nothing ever looks at what's in it.
@@ -75,13 +78,50 @@ pub async fn put<S: Someone>(State(astral): State<Arc<Astral>>, someone: S, body
     keep(&astral, bucket, seal, someone.person().id, new).await
 }
 
-struct New {
+pub(crate) struct New {
     ends: &'static str,
     dots: Option<(u32, u32)>,
     bytes: Vec<u8>,
 }
 
+impl New {
+    pub fn picture(made: Made) -> Self {
+        Self {
+            ends: made.ends,
+            dots: Some((made.wide, made.high)),
+            bytes: made.bytes,
+        }
+    }
+}
+
 async fn keep(astral: &Astral, bucket: &Bucket, seal: &Seal, me: String, new: New) -> Went {
+    let put = put_up(&astral.store, Some(bucket), seal, me, new).await?;
+    Ok(match put {
+        Put::There(version) => Ok(Json(Uploaded::Done { version })),
+        Put::NoRoom(why) => Ok(Json(Uploaded::Wrong { why })),
+        Put::Not(why) => {
+            eprintln!("problem: {why:#}");
+            Err(StatusCode::SERVICE_UNAVAILABLE)
+        }
+    })
+}
+
+pub(crate) enum Put {
+    /// Its version, for the message it goes in.
+    There(String),
+    NoRoom(String),
+    /// The bucket didn't take it.
+    Not(anyhow::Error),
+}
+
+/// Without a bucket it's only written down, to try something on a copy.
+pub(crate) async fn put_up(
+    store: &Store,
+    bucket: Option<&Bucket>,
+    seal: &Seal,
+    me: String,
+    new: New,
+) -> Result<Put> {
     let version = format!("{}.{}", Ulid::generate(), new.ends);
     let file = format!("messages/{me}/{version}");
     let size = new.bytes.len() as u64;
@@ -95,15 +135,16 @@ async fn keep(astral: &Astral, bucket: &Bucket, seal: &Seal, me: String, new: Ne
         kept: sealed.len() as u64,
         dots: new.dots,
     };
-    if let Some(why) = astral.store.book_in_message(books).await? {
-        return Ok(Ok(Json(Uploaded::Wrong { why })));
+    if let Some(why) = store.book_in_message(books).await? {
+        return Ok(Put::NoRoom(why));
     }
-    if let Err(why) = bucket.put(&file, sealed).await {
-        eprintln!("problem: {why:#}");
-        astral.store.measured(file, 0).await?;
-        return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
+    if let Some(bucket) = bucket
+        && let Err(why) = bucket.put(&file, sealed).await
+    {
+        store.measured(file, 0).await?;
+        return Ok(Put::Not(why));
     }
-    Ok(Ok(Json(Uploaded::Done { version })))
+    Ok(Put::There(version))
 }
 
 struct Books {

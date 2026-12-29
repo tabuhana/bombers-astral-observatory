@@ -84,9 +84,11 @@ mod tests {
             status: Some(Status::Online),
             picture: Some("1.png".to_string()),
             look: BTreeMap::from([("name-font".to_string(), "rune".to_string())]),
+            ..Other::default()
         };
         let friends = News::Friends(Friends {
             code: "1234-5678-9012-3456".to_string(),
+            old: None,
             status: Status::Online,
             online: vec![anju],
             offline: Vec::new(),

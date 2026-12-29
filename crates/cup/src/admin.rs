@@ -1,6 +1,5 @@
 use anyhow::{Context, Result, bail};
 use shared::{Decide, Decided, Everyone, Other, Role, size};
-use std::collections::BTreeMap;
 
 use crate::Cup;
 use crate::local::{Answer, Ask};
@@ -61,9 +60,7 @@ impl Cup {
             id: someone.id,
             name: someone.name,
             since: someone.joined,
-            status: None,
-            picture: None,
-            look: BTreeMap::new(),
+            ..Other::default()
         });
         let nobody = format!("{nobody} {}.", name.trim());
         self.pick(people.collect(), name, nobody).await

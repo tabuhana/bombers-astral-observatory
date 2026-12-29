@@ -261,6 +261,23 @@ impl Astral {
         self.tell_chat(seal, &to, &by, Some(&message)).await
     }
 
+    /// What these two have changed on disk, not here: a message, or only how far one read.
+    pub(crate) async fn tell_of(&self, one: &str, other: &str, at: Option<u64>) -> Result<()> {
+        let Some(seal) = &self.messages.seal else {
+            return Ok(());
+        };
+        let _turn = self.messages.telling.lock().await;
+        let message = match at {
+            Some(at) => {
+                let both = (one.to_string(), other.to_string());
+                self.store.message(seal.clone(), both, at).await?
+            }
+            None => None,
+        };
+        self.tell_chat(seal, one, other, message.as_ref()).await?;
+        self.tell_chat(seal, other, one, message.as_ref()).await
+    }
+
     async fn chat_with(&self, seal: &Arc<Seal>, person: &str, other: &str) -> Result<Option<Chat>> {
         if !self.news.watched(person) {
             return Ok(None);

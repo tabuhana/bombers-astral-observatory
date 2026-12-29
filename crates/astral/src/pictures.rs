@@ -24,8 +24,8 @@ use crate::remake::{Made, remake};
 use crate::space::{no_room, space};
 use crate::store::{Store, now, whole};
 
-const PICTURE_DOTS: u32 = 1024;
-const BANNER_DOTS: u32 = 2048;
+pub(crate) const PICTURE_DOTS: u32 = 1024;
+pub(crate) const BANNER_DOTS: u32 = 2048;
 const LARGEST_WORN: u64 = 2 * 1024 * 1024;
 // Each can hold a whole picture in memory while it arrives.
 const ARRIVING: usize = 4;
@@ -46,7 +46,7 @@ pub struct Pictures {
     pub giving: Arc<Semaphore>,
     // A big photo takes a lot of memory for a moment.
     making: Semaphore,
-    left: Notify,
+    pub left: Notify,
 }
 
 impl Pictures {
@@ -126,10 +126,39 @@ pub async fn put<S: Someone>(
         astral.store.measured(file, 0).await?;
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     }
-    astral.store.hang(me.clone(), thing, version, file).await?;
+    let hang = astral
+        .store
+        .hang(me.clone(), thing, (version, file), thing.starts_shown());
+    hang.await?;
     pictures.tidy_soon();
     astral.news.about(&me);
     Ok(Ok(Json(Edited::Done)))
+}
+
+/// The same for one that didn't come from its owner's computer, or why there's no room.
+/// Without a bucket it's only written down, to try something on a copy.
+pub(crate) async fn hang_up(
+    store: &Store,
+    bucket: Option<&Bucket>,
+    me: String,
+    thing: &'static Thing,
+    made: Made,
+    everyone: bool,
+) -> Result<Result<(), String>> {
+    let version = format!("{}.{}", Ulid::generate(), made.ends);
+    let file = format!("{me}/{version}");
+    let size = made.bytes.len() as u64;
+    if let Some(why) = store.book(me.clone(), thing, file.clone(), size).await? {
+        return Ok(Err(why));
+    }
+    if let Some(bucket) = bucket
+        && let Err(why) = bucket.put(&file, made.bytes).await
+    {
+        store.measured(file, 0).await?;
+        return Err(why);
+    }
+    store.hang(me, thing, (version, file), everyone).await?;
+    Ok(Ok(()))
 }
 
 /// Not there and not shown to whoever asks get the same answer.
@@ -269,13 +298,13 @@ impl Store {
         &self,
         me: String,
         thing: &'static Thing,
-        version: String,
-        file: String,
+        (version, file): (String, String),
+        everyone: bool,
     ) -> Result<()> {
         self.with(move |db| {
             let turn = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
             turn.execute("DELETE FROM leaving WHERE file = ?1", [&file])?;
-            fill(&turn, &me, thing.word, &version, None, thing.starts_shown())?;
+            fill(&turn, &me, thing.word, &version, None, everyone)?;
             Ok(turn.commit()?)
         })
         .await

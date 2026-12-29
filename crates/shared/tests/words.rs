@@ -85,6 +85,7 @@ fn other() -> Other {
         status: Some(Status::Away),
         picture: Some(text("01FACE.png")),
         look: BTreeMap::from([(text("nameplate"), text("dusk"))]),
+        ..Other::default()
     }
 }
 
@@ -109,6 +110,7 @@ fn news() -> Value {
     };
     let friends = Friends {
         code: text("1234-5678-9012-3456"),
+        old: None,
         status: Status::Online,
         online: vec![other()],
         offline: vec![hidden.clone()],

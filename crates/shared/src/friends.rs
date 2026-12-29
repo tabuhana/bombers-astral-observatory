@@ -12,6 +12,9 @@ pub const FRIENDS: &str = "/friends";
 pub struct Friends {
     /// Their own friend code.
     pub code: String,
+    /// Their own id on the old server, when they have one there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
     /// What they let friends see.
     #[serde(default)]
     pub status: Status,
@@ -24,7 +27,7 @@ pub struct Friends {
     pub blocked: Vec<Other>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Other {
     pub id: String,
     pub name: String,
@@ -40,6 +43,12 @@ pub struct Other {
     /// they show whoever asks.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub look: BTreeMap<String, String>,
+    /// Their id on the old server, when they have one there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old: Option<String>,
+    /// The code of a friend who is on the old server too, to be friends there as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

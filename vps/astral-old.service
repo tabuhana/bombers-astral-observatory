@@ -1,0 +1,7 @@
+[Unit]
+Description=What is new on today's server, for Astral
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/astral-old now
+Nice=10

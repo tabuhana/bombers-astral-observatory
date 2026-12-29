@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
@@ -348,9 +348,7 @@ fn members(db: &Connection, me: &str, group: &str) -> Result<Vec<Other>> {
             id: row.get(0)?,
             name: row.get(1)?,
             since: row.get(2)?,
-            status: None,
-            picture: None,
-            look: BTreeMap::new(),
+            ..Other::default()
         })
     })?;
     Ok(members.collect::<rusqlite::Result<_>>()?)

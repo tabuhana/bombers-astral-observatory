@@ -29,8 +29,9 @@ install -m 755 pictures.sh /usr/local/bin/astral-pictures
 install -m 755 library.sh /usr/local/bin/astral-library
 install -m 755 owner.sh /usr/local/bin/astral-owner
 install -m 755 messages.sh /usr/local/bin/astral-messages
+install -m 755 old.sh /usr/local/bin/astral-old
 install -m 755 astral-update.sh /usr/local/bin/astral-update
-install -m 644 astral-backup.service astral-backup.timer /etc/systemd/system/
+install -m 644 astral-backup.service astral-backup.timer astral-old.service astral-old.timer /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable -q --now astral-backup.timer
 

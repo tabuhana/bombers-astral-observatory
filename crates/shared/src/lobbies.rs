@@ -353,6 +353,11 @@ pub enum ToAstral {
     CallsClosed {
         talk: u32,
     },
+    /// Nobody is at this computer, or somebody is again. When nobody is at any of theirs,
+    /// friends see them as away.
+    Idle {
+        on: bool,
+    },
 }
 
 #[cfg(test)]

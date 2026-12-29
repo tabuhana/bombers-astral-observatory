@@ -17,6 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install $RUST --profile minimal -c clippy -c rustfmt && rustup default $RUST
+      # The database that today's server has, with made-up people, for what is copied.
+      - if: matrix.part == 'tests'
+        run: |
+          sudo systemctl start postgresql.service
+          sudo -u postgres psql -c "CREATE USER old PASSWORD 'old'" -c 'CREATE DATABASE old OWNER old'
+          printf '%s\n' OLD_SERVER=yes PGHOST=127.0.0.1 PGUSER=old PGPASSWORD=old PGDATABASE=old >> $GITHUB_ENV
       - run: ./scripts/check.sh ${{ matrix.part }} 2>&1 | tee check.log
         shell: bash
       # The whole log is only for whoever is signed in to GitHub.

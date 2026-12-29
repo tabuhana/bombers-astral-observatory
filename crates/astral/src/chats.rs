@@ -32,6 +32,8 @@ const DELETED: &str = "That message is deleted.";
 const VOICE: &str = "voice";
 const VIDEO: &str = "video";
 
+const SAY: &str = "UPDATE messages SET sealed = ?3, edited = 1 WHERE chat = ?1 AND at = ?2";
+
 pub const COLUMNS: &str = "messages.chat, at, writer, mark, changed, sealed, reactions, reply,
     edited, pinned, call, lasted, known";
 
@@ -45,7 +47,7 @@ pub struct Said {
 }
 
 /// Who reacted with what, in the order it came.
-type Reactions = Vec<(String, Vec<String>)>;
+pub(crate) type Reactions = Vec<(String, Vec<String>)>;
 
 /// How a change went, or why not in words to show.
 pub type Went = Result<Changed, String>;
@@ -69,7 +71,7 @@ pub struct Kept {
     reactions: Option<Vec<u8>>,
     reply: Option<u64>,
     pub edited: bool,
-    pinned: bool,
+    pub pinned: bool,
     pub call: Option<Called>,
 }
 
@@ -99,7 +101,7 @@ impl Kept {
         Ok(Some(read(&seal.open(&place, sealed)?)?))
     }
 
-    fn reactions(&self, seal: &Seal) -> Result<Reactions> {
+    pub(crate) fn reactions(&self, seal: &Seal) -> Result<Reactions> {
         let Some(sealed) = &self.reactions else {
             return Ok(Vec::new());
         };
@@ -237,10 +239,10 @@ pub fn write_call(turn: &Transaction, seal: &Seal, ended: &Ended) -> Result<Opti
 }
 
 /// One change to one chat, all of it or nothing.
-struct Turn<'a> {
-    db: &'a Transaction<'a>,
-    seal: &'a Seal,
-    me: &'a str,
+pub(crate) struct Turn<'a> {
+    pub db: &'a Transaction<'a>,
+    pub seal: &'a Seal,
+    pub me: &'a str,
 }
 
 impl Turn<'_> {
@@ -369,15 +371,21 @@ impl Turn<'_> {
         if let Some(why) = no_room(&space(self.db, self.me)?, now, sealed.len() as u64) {
             return Ok(Err(why));
         }
-        self.db.execute(
-            "UPDATE messages SET sealed = ?3, edited = 1 WHERE chat = ?1 AND at = ?2",
-            params![kept.chat, at as i64, sealed],
-        )?;
+        self.db
+            .execute(SAY, params![kept.chat, at as i64, sealed])?;
         self.touched(kept.chat, at)
     }
 
+    /// An edit that was made somewhere else.
+    pub fn say(&self, kept: &Kept, said: Said) -> Result<()> {
+        let sealed = self.sealed(kept.chat, kept.at, &kept.writer, said)?;
+        self.db
+            .execute(SAY, params![kept.chat, kept.at as i64, sealed])?;
+        Ok(())
+    }
+
     /// Taking back your own words never needs a friendship.
-    fn delete(&self, friend: &str, at: u64) -> Result<Went> {
+    pub fn delete(&self, friend: &str, at: u64) -> Result<Went> {
         let kept = match chat_of(self.db, self.me, friend)? {
             Some(chat) => find(self.db, chat, at)?,
             None => None,
@@ -428,16 +436,21 @@ impl Turn<'_> {
                 reactions.retain(|(_, by)| !by.is_empty());
             }
         }
-        let place = place("reactions", kept.chat, at, &kept.writer);
+        self.put_reactions(&kept, &reactions)?;
+        self.touched(kept.chat, at)
+    }
+
+    pub fn put_reactions(&self, kept: &Kept, reactions: &Reactions) -> Result<()> {
+        let place = place("reactions", kept.chat, kept.at, &kept.writer);
         let sealed = match reactions.is_empty() {
             true => None,
-            false => Some(self.seal.seal(&place, &serde_json::to_vec(&reactions)?)?),
+            false => Some(self.seal.seal(&place, &serde_json::to_vec(reactions)?)?),
         };
         self.db.execute(
             "UPDATE messages SET reactions = ?3 WHERE chat = ?1 AND at = ?2",
-            params![kept.chat, at as i64, sealed],
+            params![kept.chat, kept.at as i64, sealed],
         )?;
-        self.touched(kept.chat, at)
+        Ok(())
     }
 
     fn pin(&self, friend: &str, at: u64, on: bool) -> Result<Went> {
@@ -453,11 +466,16 @@ impl Turn<'_> {
         if on && many >= MOST_PINS as u64 {
             return Ok(Err(format!("There are {MOST_PINS} pins here already.")));
         }
+        self.put_pin(&kept, on)?;
+        self.touched(kept.chat, at)
+    }
+
+    pub fn put_pin(&self, kept: &Kept, on: bool) -> Result<()> {
         self.db.execute(
             "UPDATE messages SET pinned = ?3 WHERE chat = ?1 AND at = ?2",
-            params![kept.chat, at as i64, on],
+            params![kept.chat, kept.at as i64, on],
         )?;
-        self.touched(kept.chat, at)
+        Ok(())
     }
 
     fn reads(&self, friend: &str, at: u64) -> Result<Went> {
@@ -507,7 +525,7 @@ impl Turn<'_> {
         })
     }
 
-    fn open(&self, friend: &str) -> Result<i64> {
+    pub fn open(&self, friend: &str) -> Result<i64> {
         if let Some(chat) = chat_of(self.db, self.me, friend)? {
             return Ok(chat);
         }
@@ -521,23 +539,28 @@ impl Turn<'_> {
         Ok(chat)
     }
 
-    fn sealed(&self, chat: i64, at: u64, writer: &str, said: Said) -> Result<Vec<u8>> {
+    pub fn sealed(&self, chat: i64, at: u64, writer: &str, said: Said) -> Result<Vec<u8>> {
         let said = serde_json::to_vec(&said)?;
         self.seal.seal(&place("words", chat, at, writer), &said)
     }
 
-    fn changes(&self, chat: i64) -> Result<u64> {
+    pub fn changes(&self, chat: i64) -> Result<u64> {
         let next = "UPDATE chats SET changed = changed + 1 WHERE id = ?1 RETURNING changed";
         Ok(self.db.query_row(next, [chat], |row| whole(row, 0))?)
     }
 
     fn touched(&self, chat: i64, at: u64) -> Result<Went> {
+        self.touch(chat, at)?;
+        self.again(chat, at)
+    }
+
+    pub fn touch(&self, chat: i64, at: u64) -> Result<()> {
         let changed = self.changes(chat)?;
         self.db.execute(
             "UPDATE messages SET changed = ?3 WHERE chat = ?1 AND at = ?2",
             params![chat, at as i64, changed as i64],
         )?;
-        self.again(chat, at)
+        Ok(())
     }
 
     fn again(&self, chat: i64, at: u64) -> Result<Went> {
@@ -600,6 +623,24 @@ impl Store {
                 db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
             }
             Ok(went)
+        })
+        .await
+    }
+
+    /// One message as it is now, if they have it.
+    pub(crate) async fn message(
+        &self,
+        seal: Arc<Seal>,
+        (one, other): (String, String),
+        at: u64,
+    ) -> Result<Option<Message>> {
+        self.with(move |db| {
+            let db = db.transaction()?;
+            let Some(chat) = chat_of(&db, &one, &other)? else {
+                return Ok(None);
+            };
+            let kept = find(&db, chat, at)?;
+            kept.map(|kept| kept.message(&db, &seal)).transpose()
         })
         .await
     }

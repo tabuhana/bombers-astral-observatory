@@ -31,20 +31,63 @@ pub struct Made {
     pub high: u32,
 }
 
+/// Which part of a picture shows, the way the old client keeps it: `x` and `y` say where,
+/// from 0 to 100, and `scale` how much closer than the whole width or height.
+pub struct Cut {
+    /// How high it is for its width.
+    pub shape: f64,
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+}
+
+impl Cut {
+    /// Whether it's the middle of the whole, as every picture shows by itself.
+    pub fn is_plain(&self) -> bool {
+        (self.x, self.y, self.scale) == (50.0, 50.0, 1.0)
+    }
+
+    fn of(&self, picture: &DynamicImage) -> DynamicImage {
+        let (wide, high) = (f64::from(picture.width()), f64::from(picture.height()));
+        let scale = self.scale.max(1.0);
+        let whole = wide.min(high / self.shape);
+        let place = |all: f64, shows: f64, at: f64| {
+            let at = at.clamp(0.0, 100.0) / 100.0;
+            // First it fills the frame, then it comes closer.
+            let from = (all - shows) * at + shows * (1.0 - 1.0 / scale) * at;
+            (from.round() as u32, (shows / scale).round().max(1.0) as u32)
+        };
+        let (left, wide) = place(wide, whole, self.x);
+        let (top, high) = place(high, whole * self.shape, self.y);
+        picture.crop_imm(left, top, wide, high)
+    }
+}
+
 /// Fits it in a square of `most` and a file of `largest`, or says what's wrong with it.
 pub fn remake(given: &[u8], most: u32, largest: usize) -> Result<Made, String> {
+    remake_part(given, None, most, largest)
+}
+
+/// The same with only a part of it. One that moves stays whole.
+pub fn remake_part(
+    given: &[u8],
+    cut: Option<Cut>,
+    most: u32,
+    largest: usize,
+) -> Result<Made, String> {
     let reader = ImageReader::new(Cursor::new(given)).with_guessed_format();
     let reader = reader.map_err(|_| CANT_OPEN)?;
     match reader.format() {
         Some(ImageFormat::Gif) => moving(given, most, largest),
-        Some(ImageFormat::Jpeg) => still(reader, most, largest, true),
-        Some(ImageFormat::Png | ImageFormat::WebP) => still(reader, most, largest, false),
+        Some(ImageFormat::Jpeg) => still(reader, cut, most, largest, true),
+        Some(ImageFormat::Png | ImageFormat::WebP) => still(reader, cut, most, largest, false),
         _ => Err(CANT_OPEN.to_string()),
     }
 }
 
 fn still(
     mut reader: ImageReader<Cursor<&[u8]>>,
+    cut: Option<Cut>,
     mut most: u32,
     largest: usize,
     photo: bool,
@@ -64,10 +107,13 @@ fn still(
         .filter(|colours| colours.len() <= MOST_COLOURS && colours.get(16..20) == Some(b"RGB "));
 
     let mut picture = DynamicImage::from_decoder(decoder).map_err(|_| CANT_OPEN)?;
-    if wide > most || high > most {
+    picture.apply_orientation(turned);
+    if let Some(cut) = cut {
+        picture = cut.of(&picture);
+    }
+    if picture.width() > most || picture.height() > most {
         picture = picture.resize(most, most, FilterType::Lanczos3);
     }
-    picture.apply_orientation(turned);
     let mut picture = match !photo && picture.color().has_alpha() {
         true => DynamicImage::from(picture.into_rgba8()),
         false => DynamicImage::from(picture.into_rgb8()),
@@ -162,6 +208,39 @@ fn moving(given: &[u8], most: u32, largest: usize) -> Result<Made, String> {
 mod tests {
     use super::*;
     use image::RgbaImage;
+
+    #[test]
+    fn a_part_is_what_the_old_client_showed() {
+        // As wide as three squares: red, green and blue.
+        let picture = RgbaImage::from_fn(30, 10, |x, _| {
+            let mut dot = [0, 0, 0, 255];
+            dot[x as usize / 10] = 255;
+            dot.into()
+        });
+        let mut given = Vec::new();
+        let picture = DynamicImage::from(picture);
+        let png = PngEncoder::new(&mut given);
+        picture.write_with_encoder(png).unwrap();
+        let part = |x, y, scale, shape| {
+            let cut = Cut { shape, x, y, scale };
+            let made = remake_part(&given, Some(cut), 1024, 20_000).unwrap();
+            let shown = image::load_from_memory(&made.bytes).unwrap().into_rgb8();
+            (made.wide, made.high, shown.get_pixel(0, 0).0)
+        };
+
+        assert_eq!(part(0.0, 50.0, 1.0, 1.0), (10, 10, [255, 0, 0]));
+        assert_eq!(part(100.0, 50.0, 1.0, 1.0), (10, 10, [0, 0, 255]));
+        assert_eq!(part(50.0, 0.0, 2.0, 1.0), (5, 5, [0, 255, 0]));
+        assert_eq!(part(100.0, 100.0, 1.0, 1.0 / 3.0), (30, 10, [255, 0, 0]));
+        assert_eq!(part(100.0, 50.0, 3.0, 1.0 / 3.0), (10, 3, [0, 0, 255]));
+        let plain = |scale| Cut {
+            shape: 1.0,
+            x: 50.0,
+            y: 50.0,
+            scale,
+        };
+        assert!(plain(1.0).is_plain() && !plain(1.5).is_plain());
+    }
 
     #[test]
     fn one_that_hardly_packs_is_made_smaller() {

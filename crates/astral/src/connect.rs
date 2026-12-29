@@ -17,6 +17,7 @@ use crate::app::{Astral, Pace};
 use crate::lobbies::Line;
 use crate::messages::{self, Asks};
 use crate::news::By;
+use crate::online::Here;
 use crate::pages::until_signed_out;
 use crate::room::{Out, text};
 use crate::store::Session;
@@ -42,7 +43,7 @@ pub async fn connect(
             let (sends, hears) = line.split();
             let plays = Plays::default();
             let (asks, asked) = messages::waiting();
-            let to = (&session, &out, asks);
+            let to = (&session, &out, asks, &here);
             let signed_out = astral.pages.listen();
             let over = Notify::new();
             let others = async {
@@ -122,7 +123,7 @@ async fn send(
 async fn hear(
     mut line: SplitStream<WebSocket>,
     programs: &mut Line,
-    (session, out, asks): (&Session, &Arc<Out>, Asks),
+    (session, out, asks, here): (&Session, &Arc<Out>, Asks, &Here),
     (plays, over): (&Plays, &Notify),
     astral: &Arc<Astral>,
 ) -> Result<()> {
@@ -172,6 +173,11 @@ async fn hear(
             Ok(ToAstral::Call { talk, call }) => astral.call(person, out, talk, call).await?,
             Ok(ToAstral::LeaveCall { seat }) => astral.left_call(me, seat).await?,
             Ok(ToAstral::CallsClosed { talk }) => astral.stop_listening(me, out, talk).await?,
+            Ok(ToAstral::Idle { on }) => {
+                if here.idle(on) {
+                    astral.news.about(me);
+                }
+            }
             Ok(said) => astral.lobbies.hear(programs, said).await?,
             Err(_) => {}
         }

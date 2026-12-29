@@ -136,7 +136,8 @@ impl Lobbies {
             | ToAstral::Calls { .. }
             | ToAstral::Call { .. }
             | ToAstral::LeaveCall { .. }
-            | ToAstral::CallsClosed { .. } => {}
+            | ToAstral::CallsClosed { .. }
+            | ToAstral::Idle { .. } => {}
         }
         Ok(())
     }

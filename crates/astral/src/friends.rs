@@ -27,6 +27,10 @@ pub async fn list(
 pub(crate) async fn friends_of(astral: &Astral, me: String) -> Result<Friends> {
     let (mut friends, everyone) = astral.store.friends(me).await?;
     for (mut friend, status) in everyone {
+        let status = match status {
+            Status::Online if astral.online.is_idle(&friend.id) => Status::Away,
+            status => status,
+        };
         // Hidden and not here have to look the same.
         if status != Status::Offline && astral.online.has(&friend.id) {
             friend.status = Some(status);
@@ -67,10 +71,7 @@ pub async fn change<S: Someone>(
         astral.news.tell(&[&me, &other]);
         // It can change which lobbies they're asked to.
         if parts {
-            astral.part(&me, &other).await;
-            astral.part_calls(&me, &other).await?;
-            astral.lobbies.yours(&me).await?;
-            astral.lobbies.yours(&other).await?;
+            astral.parted(&me, &other).await?;
         }
         // Which chats there are changes with a friendship, and with their own blocks.
         astral.tell_chats(&me).await?;
@@ -79,6 +80,25 @@ pub async fn change<S: Someone>(
         }
     }
     Ok(Json(went))
+}
+
+impl Astral {
+    async fn parted(&self, one: &str, other: &str) -> Result<()> {
+        self.part(one, other).await;
+        self.part_calls(one, other).await?;
+        self.lobbies.yours(one).await?;
+        self.lobbies.yours(other).await
+    }
+
+    /// Something between these two changed on disk, not here.
+    pub(crate) async fn are_different(&self, one: &str, other: &str) -> Result<()> {
+        self.news.tell(&[one, other]);
+        let friend = self.store.friend(one.to_string(), other.to_string());
+        if friend.await?.is_none() {
+            self.parted(one, other).await?;
+        }
+        Ok(())
+    }
 }
 
 impl Store {
@@ -100,9 +120,10 @@ impl Store {
     async fn friends(&self, me: String) -> Result<(Friends, Vec<(Other, Status)>)> {
         self.with(move |db| {
             let db = db.transaction()?;
-            let mine = "SELECT code, status FROM people WHERE id = ?1";
-            let (code, status) = db.query_row(mine, [&me], |row| {
-                Ok((row.get(0)?, row.get::<_, String>(1)?))
+            let mine = "SELECT code, status, (SELECT id FROM old_people WHERE person = ?1)
+                 FROM people WHERE id = ?1";
+            let (code, status, old) = db.query_row(mine, [&me], |row| {
+                Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))
             })?;
             let mut everyone = others(
                 &db,
@@ -123,10 +144,17 @@ impl Store {
             let only = |who| -> Result<Vec<Other>> {
                 let who = format!("SELECT id, since, NULL AS picture FROM ({who})");
                 let others = others(&db, &me, &who)?;
-                Ok(others.into_iter().map(|(other, _)| other).collect())
+                let others = others.into_iter();
+                Ok(others
+                    .map(|(other, _)| Other {
+                        code: None,
+                        ..other
+                    })
+                    .collect())
             };
             let friends = Friends {
                 code,
+                old,
                 status: known(&status)?,
                 online: Vec::new(),
                 offline: Vec::new(),
@@ -176,7 +204,7 @@ impl Store {
                 Change::Accept { id } => {
                     let there = asks(&turn, &id, &me)? && !blocks(&turn, &me, &id)?;
                     if there {
-                        befriend(&turn, &me, &id)?;
+                        befriend(&turn, &me, &id, now()?)?;
                     }
                     done(there)
                 }
@@ -222,7 +250,7 @@ fn add(turn: &Transaction, me: &str, code: &str) -> Result<Changed> {
         return Ok(Changed::Already { name });
     }
     if asks(turn, &id, me)? {
-        befriend(turn, me, &id)?;
+        befriend(turn, me, &id, now()?)?;
         return Ok(Changed::Friends { name });
     }
     // Someone who blocked them never sees it, and nothing here gives that away.
@@ -247,19 +275,19 @@ fn block(turn: &Transaction, me: &str, id: &str) -> Result<Changed> {
     Ok(Changed::Done)
 }
 
-fn befriend(turn: &Transaction, one: &str, other: &str) -> Result<()> {
+pub(crate) fn befriend(turn: &Transaction, one: &str, other: &str, since: i64) -> Result<()> {
     take_back(turn, one, other)?;
     take_back(turn, other, one)?;
     turn.execute(
         "INSERT INTO friends (person, friend, since) VALUES (?1, ?2, ?3), (?2, ?1, ?3)",
-        params![one, other, now()?],
+        params![one, other, since],
     )?;
     Ok(())
 }
 
 /// Also takes each out of the other's groups, so becoming friends again later shows
 /// nothing by itself.
-fn part(turn: &Transaction, one: &str, other: &str) -> Result<bool> {
+pub(crate) fn part(turn: &Transaction, one: &str, other: &str) -> Result<bool> {
     for (person, friend) in [(one, other), (other, one)] {
         turn.execute(
             "DELETE FROM members WHERE friend = ?2
@@ -274,7 +302,7 @@ fn part(turn: &Transaction, one: &str, other: &str) -> Result<bool> {
     Ok(parted > 0)
 }
 
-fn take_back(turn: &Transaction, asker: &str, asked: &str) -> Result<bool> {
+pub(crate) fn take_back(turn: &Transaction, asker: &str, asked: &str) -> Result<bool> {
     let request = "DELETE FROM requests WHERE asker = ?1 AND asked = ?2";
     Ok(turn.execute(request, [asker, asked])? > 0)
 }
@@ -284,7 +312,7 @@ pub(crate) fn are_friends(db: &Connection, one: &str, other: &str) -> Result<boo
     Ok(db.prepare_cached(friends)?.exists([one, other])?)
 }
 
-fn asks(db: &Connection, asker: &str, asked: &str) -> Result<bool> {
+pub(crate) fn asks(db: &Connection, asker: &str, asked: &str) -> Result<bool> {
     let request = "SELECT 1 FROM requests WHERE asker = ?1 AND asked = ?2";
     Ok(db.prepare_cached(request)?.exists([asker, asked])?)
 }
@@ -296,9 +324,11 @@ pub(crate) fn blocks(db: &Connection, person: &str, blocked: &str) -> Result<boo
 
 fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<(Other, Status)>> {
     let mut rows = db.prepare_cached(&format!(
-        "SELECT people.id, people.name, who.since, people.status, who.picture
+        "SELECT people.id, people.name, who.since, people.status, who.picture,
+             old_people.id, iif(old_people.id IS NULL, NULL, people.code)
          FROM ({who}) AS who
          JOIN people ON people.id = who.id
+         LEFT JOIN old_people ON old_people.person = people.id
          ORDER BY people.name COLLATE NOCASE, who.since, people.id"
     ))?;
     // Only the one with pictures asks for it twice.
@@ -311,6 +341,8 @@ fn others(db: &Connection, me: &str, who: &str) -> Result<Vec<(Other, Status)>> 
             status: None,
             picture: row.get(4)?,
             look: BTreeMap::new(),
+            old: row.get(5)?,
+            code: row.get(6)?,
         };
         Ok((other, row.get::<_, String>(3)?))
     })?;
