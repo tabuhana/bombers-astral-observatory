@@ -307,7 +307,14 @@ async fn whoever_writes_too_fast_waits_and_then_hears_so() {
 #[tokio::test]
 async fn the_pages_own_addresses_give_the_page() {
     let fake = Fake::start().await;
-    for path in ["/", "/friends", "/friends/01ABC", "/quick", "/me"] {
+    for path in [
+        "/",
+        "/friends",
+        "/friends/01ABC",
+        "/quick",
+        "/me",
+        "/search",
+    ] {
         let page = reqwest::get(fake.site(path)).await.unwrap();
         assert_eq!(page.status(), StatusCode::OK, "{path}");
         assert!(page.text().await.unwrap().contains("Bombers"), "{path}");
