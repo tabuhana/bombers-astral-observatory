@@ -166,6 +166,21 @@ impl There {
         old: Old,
         really: bool,
     ) -> anyhow::Result<(Numbers, Vec<Came>)> {
+        let went = self.quietly(fake, store, old, really).await?;
+        for came in &went.1 {
+            fake.astral.hears_of(came.clone()).await.unwrap();
+        }
+        Ok(went)
+    }
+
+    /// Without telling the Astral that is on.
+    pub async fn quietly(
+        &self,
+        fake: &Fake,
+        store: &Store,
+        old: Old,
+        really: bool,
+    ) -> anyhow::Result<(Numbers, Vec<Came>)> {
         let bucket = reach(&fake.pictures);
         let copy = Copy {
             store,
@@ -173,13 +188,7 @@ impl There {
             bucket: really.then_some(&bucket),
             folder: self.folder.path(),
         };
-        let went = bring(&copy, old).await;
-        if let Ok((_, came)) = &went {
-            for came in came {
-                fake.astral.hears_of(came.clone()).await.unwrap();
-            }
-        }
-        went
+        bring(&copy, old).await
     }
 }
 

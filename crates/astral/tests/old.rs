@@ -488,3 +488,47 @@ async fn nothing_that_was_said_is_on_the_disk() {
     assert!(has(&file, b"kafei"));
     assert!(!has(&file, b"wedding") && !has(&file, "🎂".as_bytes()));
 }
+
+/// The run is a program of its own on the VPS.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_astral_that_is_on_hears_of_a_run() {
+    let (mut there, fake) = (There::new(), Fake::start().await);
+    there.run(&fake).await;
+    let mut anju = Here::new(&fake, "anju").await;
+    let kafei = account(&fake, "kafei").await;
+    let data = fake.file().parent().unwrap().to_path_buf();
+    // Nobody is there to hear it yet.
+    astral::old::say(&data, &[]).await.unwrap();
+    // One that was killed leaves its door behind.
+    drop(std::os::unix::net::UnixDatagram::bind(data.join("old.door")).unwrap());
+    let nobody = astral::old::Came::Person {
+        person: kafei.id.clone(),
+    };
+    astral::old::say(&data, &[nobody]).await.unwrap();
+
+    let hears = {
+        let (astral, data) = (fake.astral.clone(), data.clone());
+        tokio::spawn(async move { astral::old::keep_hearing(astral, &data).await })
+    };
+    there.write("kafei", "anju", "Are you there?");
+    let after = fake.store.old_before().await.unwrap().upto;
+    let went = there.quietly(&fake, &fake.store, there.says(after), true);
+    let (_, came) = went.await.unwrap();
+    let said = |here: &Here| {
+        here.heard
+            .iter()
+            .any(|said| matches!(said, FromAstral::Message { .. }))
+    };
+    anju.settles().await;
+    assert!(!said(&anju));
+    for _ in 0..100 {
+        astral::old::say(&data, &came).await.unwrap();
+        anju.settles().await;
+        if said(&anju) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(said(&anju) && !hears.is_finished());
+}
