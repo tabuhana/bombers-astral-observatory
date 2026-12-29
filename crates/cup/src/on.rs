@@ -111,6 +111,9 @@ impl Cup {
         if let Some(on) = self.already().await? {
             return Ok(on);
         }
+        if self.home.is_alone() {
+            bail!(NotOn::NoAstral);
+        }
         let with = with.map(Beside::open).transpose()?;
         let with = with.as_ref();
         let key = self.keys(|keys| keys.load()).await?;

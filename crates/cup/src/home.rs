@@ -10,6 +10,8 @@ pub const FOLDER: &str = "CUP_HOME";
 pub const ADDRESS: &str = "CUP_ASTRAL";
 
 const SIGN: &str = "cup.on";
+/// Nothing can ever listen there.
+const NOWHERE: &str = "http://127.0.0.1:0";
 
 /// Where `cup` keeps its things, and which Astral it talks to.
 #[derive(Clone)]
@@ -26,13 +28,18 @@ impl Home {
                 .context("this computer has no data folder")?
                 .join("communion"),
         };
-        Self::at(folder)
-    }
-
-    /// In this folder and no other.
-    pub fn at(folder: PathBuf) -> Result<Self> {
         let astral = std::env::var(ADDRESS).unwrap_or_else(|_| ASTRAL.to_string());
         Self::new(folder, &astral)
+    }
+
+    /// In this folder and no other, with the Astral that everybody is on.
+    pub fn at(folder: PathBuf) -> Result<Self> {
+        Self::new(folder, ASTRAL)
+    }
+
+    /// For trying: there is no Astral, and none is looked for.
+    pub fn alone(folder: PathBuf) -> Result<Self> {
+        Self::new(folder, NOWHERE)
     }
 
     pub fn new(folder: PathBuf, astral: &str) -> Result<Self> {
@@ -43,6 +50,15 @@ impl Home {
         }
         make(&folder).with_context(|| format!("could not make {}", folder.display()))?;
         Ok(Self { folder, astral })
+    }
+
+    pub(crate) fn is_alone(&self) -> bool {
+        self.astral.port() == Some(0)
+    }
+
+    /// Whether its Astral is one on this computer, which nobody has but whoever tries.
+    pub(crate) fn is_made_up(&self) -> bool {
+        is_here(&self.astral)
     }
 
     /// Written anew each time `cup` goes on, so a program that watches the folder needn't
@@ -74,12 +90,15 @@ pub fn claim(folder: &Path) -> Result<Option<File>> {
 
 // A key sent any other way could be read by anyone in between.
 fn private(astral: &Url) -> bool {
-    let here = match astral.host() {
+    astral.scheme() == "https" || (astral.scheme() == "http" && is_here(astral))
+}
+
+fn is_here(astral: &Url) -> bool {
+    match astral.host() {
         Some(Host::Ipv4(host)) => host.is_loopback(),
         Some(Host::Ipv6(host)) => host.is_loopback(),
         _ => false,
-    };
-    astral.scheme() == "https" || (astral.scheme() == "http" && here)
+    }
 }
 
 fn make(folder: &Path) -> std::io::Result<()> {

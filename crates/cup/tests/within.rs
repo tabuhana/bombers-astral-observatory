@@ -58,7 +58,7 @@ impl Bombers {
     async fn on(fake: &Fake, id: &str, name: &'static str) -> Self {
         *fake.discord.who.lock().unwrap() = Some((id.to_string(), name.to_string()));
         let bombers = Self::new(fake);
-        let on = bombers.communion.on(&Someone(Some(name))).await.unwrap();
+        let on = bombers.communion.on(Someone(Some(name))).await.unwrap();
         assert_eq!(on.name, name);
         bombers
     }
@@ -99,12 +99,12 @@ async fn it_goes_on_and_off_from_inside() {
     let communion = &bombers.communion;
     assert!(!communion.is_on() && !communion.off().await);
     assert!(communion.ask(Ask::Who).await.is_none() && communion.watch().is_none());
-    let not = communion.on(&NOBODY).await.unwrap_err();
+    let not = communion.on(NOBODY).await.unwrap_err();
     assert_eq!(not.downcast_ref(), Some(&NotOn::SignedOut));
 
-    let on = communion.on(&Someone(Some("Innkeeper"))).await.unwrap();
+    let on = communion.on(Someone(Some("Innkeeper"))).await.unwrap();
     assert_eq!((on.name.as_str(), on.how), ("Innkeeper", How::New));
-    assert_eq!(communion.on(&NOBODY).await.unwrap().how, How::Already);
+    assert_eq!(communion.on(NOBODY).await.unwrap().how, How::Already);
     assert!(open(&bombers.home, &bombers.keys).is_none(), "two at once");
 
     let (screen, calls) = (communion.watch().unwrap(), communion.calls().unwrap());
@@ -117,10 +117,10 @@ async fn it_goes_on_and_off_from_inside() {
     };
     timeout(SOON, ends).await.expect("still open");
 
-    assert_eq!(communion.on(&NOBODY).await.unwrap().how, How::Back);
+    assert_eq!(communion.on(NOBODY).await.unwrap().how, How::Back);
     bombers.keys.save("old").unwrap();
     communion.off().await;
-    let not = communion.on(&NOBODY).await.unwrap_err();
+    let not = communion.on(NOBODY).await.unwrap_err();
     assert_eq!(not.downcast_ref(), Some(&NotOn::RanOut));
 }
 
@@ -135,7 +135,7 @@ async fn typed_next_to_it_turns_the_same_one_on_and_off() {
 
     computer.off().await;
     timeout(SOON, communion.until(false)).await.unwrap();
-    assert_eq!(communion.on(&NOBODY).await.unwrap().how, How::Back);
+    assert_eq!(communion.on(NOBODY).await.unwrap().how, How::Back);
     assert_eq!(computer.on().await, "You're already connected, Anju.");
 }
 
@@ -209,7 +209,7 @@ async fn it_goes_off_when_the_sign_in_is_taken_away() {
     assert_eq!(out, Answer::SignedOut(true));
 
     timeout(SOON, here.communion.until(false)).await.unwrap();
-    let not = here.communion.on(&NOBODY).await.unwrap_err();
+    let not = here.communion.on(NOBODY).await.unwrap_err();
     assert_eq!(not.downcast_ref(), Some(&NotOn::RanOut));
     assert!(other.communion.is_on());
 }
@@ -235,7 +235,7 @@ async fn letting_go_of_it_frees_the_folder() {
         }
     };
     let again = timeout(SOON, ends).await.expect("still held");
-    assert_eq!(again.on(&NOBODY).await.unwrap().how, How::Back);
+    assert_eq!(again.on(NOBODY).await.unwrap().how, How::Back);
 }
 
 /// Bombers' tasks move between threads.
@@ -245,7 +245,7 @@ async fn all_of_it_can_be_waited_for_in_a_task() {
     let bombers = Bombers::new(&fake);
     let went = tokio::spawn(async move {
         let communion = &bombers.communion;
-        communion.on(&Someone(Some("Anju"))).await.unwrap();
+        communion.on(Someone(Some("Anju"))).await.unwrap();
         let (screen, plays) = (communion.watch().unwrap(), communion.play().unwrap());
         let heard = (screen.hear().await.unwrap(), plays.hear().await.unwrap());
         assert!(heard.0.is_some() && heard.1.is_some());
@@ -255,8 +255,46 @@ async fn all_of_it_can_be_waited_for_in_a_task() {
             bombers: u32::MAX,
             check: true,
         };
-        assert!(!communion.get(&get, &|_| {}).await, "nothing is there");
+        assert!(!communion.get(get, |_| {}).await, "nothing is there");
         communion.off().await
     });
     assert!(went.await.unwrap());
+}
+
+/// Whoever calls may have one thread and nothing else on it, and mustn't be held up.
+#[test]
+fn it_needs_nothing_from_whoever_calls() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = || Home::alone(folder.path().join("communion")).unwrap();
+    let bare = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let communion = Communion::open(home()).unwrap().unwrap();
+    bare.block_on(async {
+        // No page is ever opened for an Astral that isn't there.
+        let not = communion.on(Someone(Some("Anju"))).await.unwrap_err();
+        assert_eq!(not.downcast_ref(), Some(&NotOn::NoAstral));
+        assert!(communion.ask(Ask::Who).await.is_none() && !communion.off().await);
+
+        let get = Get {
+            thing: "fuse".to_string(),
+            into: folder.path().join("library"),
+            bombers: u32::MAX,
+            check: true,
+        };
+        let (tells, told) = std::sync::mpsc::channel();
+        let went = communion.get(get, move |_| {
+            let by = std::thread::current().name().map(str::to_string);
+            tells.send(by).unwrap();
+        });
+        assert!(!went.await);
+        assert_eq!(told.iter().last().unwrap().unwrap(), "communion");
+        drop(communion);
+    });
+    let again = || Communion::open(home()).unwrap();
+    let end = std::time::Instant::now() + SOON;
+    while again().is_none() {
+        assert!(std::time::Instant::now() < end, "still held");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

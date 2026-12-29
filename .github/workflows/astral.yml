@@ -6,7 +6,7 @@ concurrency: astral-${{ github.ref }}
 permissions:
   contents: read
 env:
-  RUST: "1.95.0"
+  RUST: "1.100.1"
 jobs:
   check:
     runs-on: ubuntu-24.04
