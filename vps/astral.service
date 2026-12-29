@@ -11,6 +11,8 @@ ExecStart=/usr/local/bin/astral
 Environment=ASTRAL_PORT=4000
 Environment=ASTRAL_DATA=/var/lib/astral
 Environment=ASTRAL_ADDRESS=https://astral.hanascript.com
+# The website, for phones and browsers. Without it there is none.
+Environment=SITE_ADDRESS=https://bombers.hanascript.com
 # Where two cups learn how they are seen from outside, to find each other. UDP.
 Environment=ASTRAL_FINDER=3478
 # DISCORD_ID and DISCORD_SECRET. Only root can read it.
