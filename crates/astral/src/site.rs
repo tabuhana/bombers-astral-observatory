@@ -145,7 +145,8 @@ pub async fn guard(State(astral): State<Arc<Astral>>, request: Request, next: Ne
     let site = astral.site.as_ref();
     let from = request.headers().get(ORIGIN);
     let ours = from.is_some_and(|from| site.is_some_and(|site| *from == *site.origin));
-    let mut answer = match *request.method() == Method::GET || ours {
+    let only_looks = matches!(*request.method(), Method::GET | Method::HEAD);
+    let mut answer = match only_looks || ours {
         true => next.run(request).await,
         false => StatusCode::FORBIDDEN.into_response(),
     };

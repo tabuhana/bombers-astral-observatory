@@ -167,6 +167,8 @@ async fn only_the_page_itself_changes_anything() {
         }
         assert_eq!(out.send().await.unwrap().status(), StatusCode::FORBIDDEN);
     }
+    let looks = Client::new().head(fake.site("/")).send().await.unwrap();
+    assert_eq!(looks.status(), StatusCode::OK);
     assert_eq!(phone.gets("me").await.status(), StatusCode::OK);
     let out = phone.says(Method::POST, "sign-out", None).await;
     assert_eq!(out.status(), StatusCode::NO_CONTENT);
