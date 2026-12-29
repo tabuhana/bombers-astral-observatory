@@ -1,4 +1,4 @@
-// The notes on this device, and getting them to Astral. A note is a draft in the line, then "here" (on this phone),
+// The notes on this device, and getting them to Astral. A note is a draft in the line, then "here" (in this browser),
 // "waiting" (at Astral, for the PC) or "has" (the PC has it). Its files are kept beside it until the PC has them.
 import { ask, give } from "./astral.js";
 import { forget } from "./el.js";

@@ -130,7 +130,7 @@ export function wearDefault() {
 	dress(DEFAULT, null);
 }
 
-/// What was worn last, which the phone kept.
+/// What was worn last, which the browser kept.
 export async function wearLast() {
 	[worn, own, wall, wears] = await Promise.all([get("things", "worn"), get("things", "own"), get("things", "wall"), get("things", "wears").then((one) => one?.is ?? "")]);
 	dress(chosen(), wall?.mark === wallWanted() ? wall : null);

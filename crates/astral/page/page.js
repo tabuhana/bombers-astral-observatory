@@ -10,8 +10,8 @@ import { clock, day } from "./times.js";
 
 const SLOW = 5000;
 const SAID = 6000;
-const phone = /iPhone|Android.*Mobile/.test(navigator.userAgent) ? "phone" : /iPad|Android/.test(navigator.userAgent) ? "tablet" : "PC";
-const STATES = { here: ["here", "phone", `On this ${phone}`], waiting: ["wait", "wait", "Waiting for your PC"], has: ["has", "has", "Your PC has it"] };
+const HERE = /iPhone|Android.*Mobile/.test(navigator.userAgent) ? ["phone", "On this phone"] : ["globe", "In this browser"];
+const STATES = { here: ["here", ...HERE], waiting: ["wait", "wait", "Waiting for your PC"], has: ["has", "has", "Your PC has it"] };
 
 function gone(files) {
 	const photos = files.filter(({ kind }) => kind === "photo").length;

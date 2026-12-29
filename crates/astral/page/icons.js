@@ -11,6 +11,7 @@ export const ICONS = {
 	play: '<path d="M8.2 5.6v12.8a.8.8 0 0 0 1.2.7l10-6.4a.8.8 0 0 0 0-1.4l-10-6.4a.8.8 0 0 0-1.2.7z" fill="currentColor" stroke="none"/>',
 	pause: '<path d="M8.4 5.6v12.8M15.6 5.6v12.8" stroke-width="3.4"/>',
 	phone: '<rect x="6.6" y="2.6" width="10.8" height="18.8" rx="2.6"/><path d="M10.6 18.4h2.8"/>',
+	globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
 	wait: '<circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.2 2"/>',
 	has: '<circle cx="12" cy="12" r="8.6"/><path d="m8 12.2 2.8 2.8L16.2 9.4"/>',
 	offline: '<path d="M3.6 3.6l16.8 16.8M8.6 16.4a4.8 4.8 0 0 1 6.4-.2M5.2 12.9a9.6 9.6 0 0 1 4-2.4M18.8 12.9a9.6 9.6 0 0 0-2.2-1.7M2 9.4a14.4 14.4 0 0 1 4.3-2.6M22 9.4a14.4 14.4 0 0 0-10.6-3.6"/><circle cx="12" cy="19.8" r="1" fill="currentColor" stroke="none"/>',
