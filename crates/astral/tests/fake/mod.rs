@@ -6,10 +6,12 @@ pub mod buckets;
 pub mod towns;
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use astral::{
     Astral, Discord, Places, Seal, Site, Sites, Source, Store, keep_calls, keep_finding,
@@ -26,6 +28,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::runtime::Runtime;
+use tokio::time::sleep;
 
 /// The page of the website.
 const PAGE: &[(&str, &[u8])] = &[
@@ -98,7 +101,7 @@ impl Fake {
         let store = Store::open(folder.path()).unwrap();
         let discord = Arc::new(FakeDiscord::default());
         let doors = runtime.spawn(async move {
-            let astral = TcpListener::bind(address).await.unwrap();
+            let astral = binds(address).await;
             let discords = TcpListener::bind("127.0.0.1:0").await.unwrap();
             (
                 astral,
@@ -188,6 +191,19 @@ impl Fake {
             buckets: (self.bucket.clone(), self.library.clone()),
         }
     }
+}
+
+/// An Astral that starts again waits for the one before, or for another test, to let go.
+async fn binds(address: SocketAddr) -> TcpListener {
+    for _ in 0..200 {
+        match TcpListener::bind(address).await {
+            Err(error) if error.kind() == ErrorKind::AddrInUse => {
+                sleep(Duration::from_millis(50)).await;
+            }
+            door => return door.unwrap(),
+        }
+    }
+    panic!("{address} stays taken")
 }
 
 impl Drop for Fake {

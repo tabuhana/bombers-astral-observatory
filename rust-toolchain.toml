@@ -1,0 +1,4 @@
+# The same in every part of Bombers, which is one program.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

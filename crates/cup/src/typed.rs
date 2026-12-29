@@ -13,7 +13,7 @@ use shared::{BANNER, LibraryKeys, PICTURE, Status, THINGS, Thing};
 use tokio::io::{BufReader, stdin};
 
 use crate::get::library_keys;
-use crate::{Act, Cup, Get, Home, Stays, SystemKeys, get, here, my_page, page, stay};
+use crate::{Act, Cup, Get, Home, Stays, get, here, keys_for, my_page, page, stay};
 
 #[derive(Parser)]
 #[command(version, about = "Connects this computer to your friends on Bombers")]
@@ -232,7 +232,7 @@ fn print(line: String) {
 async fn run(command: Command, home: impl FnOnce() -> Result<Home>, stays: Stays) -> Result<()> {
     let home = home()?;
     let cup = Cup {
-        keys: Arc::new(SystemKeys::new(&home.astral)),
+        keys: keys_for(&home),
         home,
         stays,
         // The address is printed too, so a browser that won't open is no dead end.

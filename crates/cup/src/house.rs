@@ -2,14 +2,14 @@
 //! that `cup` typed next to it finds it, also to turn it on.
 
 use std::fs::File;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
 use interprocess::local_socket::tokio::Listener;
 use tokio::sync::watch;
-use tokio::task::{AbortHandle, spawn_blocking};
-use tokio::time::sleep;
+use tokio::task::{AbortHandle, JoinSet, spawn_blocking};
+use tokio::time::{sleep, timeout};
 
 use crate::local::{self, Answer, Ask, Caller};
 use crate::stay::Began;
@@ -17,6 +17,8 @@ use crate::staying::Staying;
 use crate::{Home, Keys};
 
 const AGAIN: Duration = Duration::from_secs(1);
+const LOOK: Duration = Duration::from_millis(10);
+const LONGEST_END: Duration = Duration::from_secs(5);
 
 pub struct House {
     home: Home,
@@ -25,8 +27,9 @@ pub struct House {
     pub(crate) on: watch::Sender<Option<Arc<Staying>>>,
     /// Held while it goes on or off, so that only one of them happens.
     turning: tokio::sync::Mutex<()>,
-    works: Mutex<Vec<AbortHandle>>,
-    _lock: File,
+    /// None once it is closed.
+    works: Mutex<Option<Vec<AbortHandle>>>,
+    lock: Mutex<Option<File>>,
 }
 
 impl House {
@@ -41,11 +44,11 @@ impl House {
             keys,
             on: watch::Sender::new(None),
             turning: tokio::sync::Mutex::default(),
-            works: Mutex::default(),
-            _lock: lock,
+            works: Mutex::new(Some(Vec::new())),
+            lock: Mutex::new(Some(lock)),
         });
         let answers = tokio::spawn(house.clone().answers(door));
-        house.works().push(answers.abort_handle());
+        house.holds(answers.abort_handle());
         Ok(Some(house))
     }
 
@@ -79,10 +82,7 @@ impl House {
             let over = runs.over.notified();
             runs.run(&house.home, &key, line, over).await;
         });
-        let mut works = self.works();
-        works.retain(|work| !work.is_finished());
-        works.push(work.abort_handle());
-        drop(works);
+        self.holds(work.abort_handle());
 
         // Also when something in there broke.
         let house = self.clone();
@@ -119,9 +119,12 @@ impl House {
     }
 
     async fn answers(self: Arc<Self>, door: Listener) {
+        // They end with this.
+        let mut callers = JoinSet::new();
         loop {
+            while callers.try_join_next().is_some() {}
             match local::next(&door).await {
-                Ok(caller) => drop(tokio::spawn(self.clone().serves(caller))),
+                Ok(caller) => drop(callers.spawn(self.clone().serves(caller))),
                 Err(_) => sleep(AGAIN).await,
             }
         }
@@ -142,13 +145,40 @@ impl House {
         }
     }
 
-    pub(crate) fn close(&self) {
-        for work in self.works().drain(..) {
+    /// Lets go of everything, and of the folder last: whoever opens that next needs the
+    /// door to be gone. It has to be waited for on the threads all of it is on.
+    pub(crate) async fn ends(&self) {
+        let works = locked(&self.works).take().unwrap_or_default();
+        for work in &works {
             work.abort();
+        }
+        let gone = async {
+            while !works.iter().all(AbortHandle::is_finished) || local::is_there(&self.home).await {
+                sleep(LOOK).await;
+            }
+        };
+        let _ = timeout(LONGEST_END, gone).await;
+        locked(&self.lock).take();
+    }
+
+    /// Whoever still listens hears that it's over.
+    pub(crate) fn hangs_up(&self) {
+        if let Some(staying) = self.on.send_replace(None) {
+            staying.is_gone();
         }
     }
 
-    fn works(&self) -> std::sync::MutexGuard<'_, Vec<AbortHandle>> {
-        self.works.lock().unwrap_or_else(PoisonError::into_inner)
+    fn holds(&self, work: AbortHandle) {
+        match &mut *locked(&self.works) {
+            Some(works) => {
+                works.retain(|work| !work.is_finished());
+                works.push(work);
+            }
+            None => work.abort(),
+        }
     }
+}
+
+fn locked<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(PoisonError::into_inner)
 }

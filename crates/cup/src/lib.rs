@@ -56,7 +56,7 @@ pub use get::{Get, Not, Reason, Told, get, library_keys};
 pub use here::here;
 pub use home::Home;
 use house::House;
-pub use keys::{Keys, SystemKeys};
+pub use keys::{Keys, keys_for};
 pub use local::{Answer, Ask, Phone, Program, Screen, ask};
 pub use on::{Guest, How, NotOn, On};
 pub use profile::my_page;
