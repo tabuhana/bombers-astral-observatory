@@ -14,6 +14,7 @@ const withKeyboard = matchMedia("(hover: hover) and (pointer: fine)");
 
 export function makeLine({ who, say }) {
 	const words = el("textarea.words", { placeholder: "A note", rows: 1, maxLength: MOST.words, "aria-label": "A note" });
+	const twin = el("div.words.twin", { "aria-hidden": "true" });
 	const photos = el("div.att");
 	const kept = el("div.kept");
 	const time = el("span.t");
@@ -21,7 +22,7 @@ export function makeLine({ who, say }) {
 	const slide = el("span.slide", {}, icon("left", 0.95), "Throw away");
 	const stopKey = el("button.stopk", { "aria-label": "Stop", onclick: keep }, el("i"));
 	const rec = el("div.rec", { role: "status" }, el("span.d"), time, live, slide, stopKey);
-	const field = el("div.field.mat", {}, photos, kept, words, rec);
+	const field = el("div.field.mat", {}, photos, kept, words, twin, rec);
 	const chooser = el("input", { type: "file", accept: "image/*", multiple: true, onchange: chosen, "aria-label": "Photos", tabIndex: -1 });
 	const camera = el("button.rk.mat.camera", { "aria-label": "Add a photo", onclick: () => chooser.click() }, icon("camera", 1.35));
 	const bin = el("button.rk.mat.bin", { "aria-label": "Throw away", onclick: throwAway }, icon("trash", 1.3));
@@ -30,12 +31,15 @@ export function makeLine({ who, say }) {
 	const line = el("div.comp", {}, bin, camera, chooser, field, key, lock);
 	let saving = 0;
 
+	// Its twin is measured, unseen. Made small to be measured itself, the line would jump under Safari's cursor.
 	function grow() {
-		words.style.height = "0";
-		const { lineHeight } = getComputedStyle(words);
-		const most = Math.round(Number.parseFloat(lineHeight) * LINES);
-		words.style.height = `${Math.min(words.scrollHeight, most)}px`;
-		words.classList.toggle("long", words.scrollHeight > most);
+		twin.textContent = `${words.value}\u200b`;
+		const high = Math.ceil(twin.getBoundingClientRect().height);
+		if (!high) return;
+		const most = Math.round(Number.parseFloat(getComputedStyle(twin).lineHeight) * LINES);
+		const now = `${Math.min(high, most)}px`;
+		if (words.style.height !== now) words.style.height = now;
+		words.classList.toggle("long", high > most);
 	}
 
 	function draw() {
@@ -192,6 +196,7 @@ export function makeLine({ who, say }) {
 	const onHide = () => saving && saveNow();
 	addEventListener("keydown", onKey);
 	addEventListener("pagehide", onHide);
+	addEventListener("resize", grow);
 	addEventListener("notes", drawKept);
 
 	rescued(who).then(intoLine);
@@ -205,6 +210,7 @@ export function makeLine({ who, say }) {
 			stopPlaying();
 			removeEventListener("keydown", onKey);
 			removeEventListener("pagehide", onHide);
+			removeEventListener("resize", grow);
 			removeEventListener("notes", drawKept);
 		},
 	};

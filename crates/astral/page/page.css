@@ -1,4 +1,5 @@
-.pg { position: fixed; left: 0; right: 0; top: var(--from, 0px); height: var(--high, 100dvh); display: flex; flex-direction: column; gap: 0.7em;
+/* Not fixed: Safari puts the cursor in the wrong place in what is fixed. */
+.pg { position: absolute; left: 0; right: 0; top: var(--from, 0px); height: var(--high, 100dvh); display: flex; flex-direction: column; gap: 0.7em;
 	padding: max(0.7em, env(safe-area-inset-top)) max(0.9em, env(safe-area-inset-right)) max(0.7em, env(safe-area-inset-bottom)) max(0.9em, env(safe-area-inset-left)); }
 .typing .pg { padding-bottom: 0.6em; }
 

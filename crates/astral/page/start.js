@@ -1,5 +1,6 @@
 import { ask, hangUp, listen, picture } from "./astral.js";
 import { away, brought, enter } from "./enter.js";
+import { fit } from "./fit.js";
 import { refresh, setOwn, wearDefault, wearLast } from "./look.js";
 import * as notes from "./notes.js";
 import { openPage } from "./page.js";
@@ -13,16 +14,7 @@ let isAway = false;
 const later = (ms) => new Promise((done) => setTimeout(done, ms));
 const ready = () => (document.body.dataset.ready = "yes");
 
-// Safari doesn't move the page above the keyboard by itself, so it is as high as what is left.
-function measure() {
-	const { height, offsetTop } = visualViewport;
-	document.documentElement.style.setProperty("--high", `${height}px`);
-	document.documentElement.style.setProperty("--from", `${offsetTop}px`);
-	document.documentElement.classList.toggle("typing", innerHeight - height > 120);
-}
-visualViewport.addEventListener("resize", measure);
-visualViewport.addEventListener("scroll", measure);
-measure();
+fit();
 
 async function withPicture({ id, name, picture: called, stays }, old) {
 	const bytes = old?.id === id && old.called === called ? old.picture : called && (await picture(`me/picture/${encodeURIComponent(called)}`));

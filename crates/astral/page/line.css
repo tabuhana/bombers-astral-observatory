@@ -8,6 +8,7 @@
 .field { flex: 1; min-width: 0; min-height: 3.3em; display: flex; flex-direction: column; justify-content: center; border-radius: min(var(--corners), 1.65em); position: relative; }
 .words { display: block; width: 100%; resize: none; outline: none; margin: 0.62em 0; border: 0; font-size: max(16px, 1.15em); line-height: 1.35; padding: 0 1em; overflow: hidden; scrollbar-width: none; -webkit-user-select: text; user-select: text; touch-action: auto; caret-color: var(--accent); }
 .words.long { overflow-y: auto; }
+.twin { position: absolute; left: 0; top: 0; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; }
 .words::placeholder { color: var(--ink-soft); opacity: 1; }
 
 .att { display: flex; flex-wrap: wrap; gap: 0.4em; padding: 0.6em 0.7em 0; }
