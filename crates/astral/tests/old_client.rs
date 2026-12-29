@@ -19,6 +19,7 @@
 //!   {"do":"heard","who":"Kafei"}                    what they heard since the last time
 //!   {"do":"goes","who":"Kafei"}
 //!   {"do":"signs-out","who":"Anju"}                 on every computer: the next is a 401
+//!   {"do":"copied","is":false}                      as before the copy, for `/old`. true at first
 //!   {"do":"stops"}                                  every line drops, and nothing answers
 //!   {"do":"starts"}                                 again, with the same data and address
 //! It ends when what comes in ends.
@@ -114,6 +115,11 @@ impl Try {
             _ => {}
         }
         let fake = self.on.as_ref().context("it's off")?;
+        if act == "copied" {
+            let is = asked["is"].as_bool().context("is it?")?;
+            Connection::open(fake.file())?.execute("UPDATE old_server SET whole = ?1", [is])?;
+            return Ok(json!({ act: is }));
+        }
         let who = word("who")?;
         match act {
             "signs-in" => {
