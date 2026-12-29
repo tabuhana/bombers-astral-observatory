@@ -16,7 +16,7 @@ use axum::response::{IntoResponse, Response};
 use shared::fingerprint;
 use url::{Origin, Url};
 
-use crate::app::Astral;
+use crate::app::{Astral, NOTHING_HERE};
 use crate::discord::Discord;
 
 /// Where Discord sends a browser back to. Discord has it too, letter for letter.
@@ -82,15 +82,13 @@ impl Site {
         host.is_some_and(|host| host.eq_ignore_ascii_case(&self.host))
     }
 
-    fn file(&self, name: &str, asked: &HeaderMap) -> Response {
-        let Some(file) = self.page.get(name) else {
-            return StatusCode::NOT_FOUND.into_response();
-        };
+    fn file(&self, name: &str, asked: &HeaderMap) -> Option<Response> {
+        let file = self.page.get(name)?;
         // A new Astral has a new page, and an old part of it wouldn't fit.
         let headers = [(CACHE_CONTROL, "no-cache"), (ETAG, file.mark.as_str())];
         let known = asked.get(IF_NONE_MATCH).and_then(|mark| mark.to_str().ok());
         if known.is_some_and(|known| known.contains(&file.mark)) {
-            return (StatusCode::NOT_MODIFIED, headers).into_response();
+            return Some((StatusCode::NOT_MODIFIED, headers).into_response());
         }
         let mut answer = (headers, file.bytes.clone()).into_response();
         let headers = answer.headers_mut();
@@ -100,7 +98,7 @@ impl Site {
             let allowed = HeaderName::from_static("service-worker-allowed");
             headers.insert(allowed, HeaderValue::from_static("/"));
         }
-        answer
+        Some(answer)
     }
 }
 
@@ -133,9 +131,10 @@ pub async fn part(
 }
 
 fn file(astral: &Astral, name: &str, headers: &HeaderMap) -> Response {
-    match &astral.site {
-        Some(site) => site.file(name, headers),
-        None => StatusCode::NOT_FOUND.into_response(),
+    let site = astral.site.as_ref();
+    match site.and_then(|site| site.file(name, headers)) {
+        Some(answer) => answer,
+        None => NOTHING_HERE.into_response(),
     }
 }
 

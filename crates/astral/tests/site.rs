@@ -154,6 +154,23 @@ async fn each_key_opens_only_its_own_half() {
 }
 
 #[tokio::test]
+async fn an_address_that_isnt_there_is_no_file_to_download() {
+    let fake = Fake::start().await;
+    for address in [
+        fake.url("/try/"),
+        fake.url("/"),
+        fake.site("/try/"),
+        fake.site("/site/try"),
+    ] {
+        let there = Client::new().get(&address).send().await.unwrap();
+        assert_eq!(there.status(), StatusCode::NOT_FOUND, "{address}");
+        let kind = there.headers()["content-type"].to_str().unwrap();
+        assert!(kind.starts_with("text/plain"), "{address}: {kind}");
+        assert_eq!(there.text().await.unwrap(), "There's nothing here.\n");
+    }
+}
+
+#[tokio::test]
 async fn only_the_page_itself_changes_anything() {
     let fake = Fake::start().await;
     let mut inn = Computer::new(&fake, "Anju").await;

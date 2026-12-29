@@ -294,6 +294,7 @@ fn site_routes(astral: Arc<Astral>) -> Router {
         // The page itself is many small files, all at once.
         .route("/", get(site::front))
         .route("/site/{name}", get(site::part))
+        .fallback(async || NOTHING_HERE)
         .layer(from_fn_with_state(astral.clone(), guard))
         .with_state(astral)
 }
@@ -363,10 +364,14 @@ fn routes(astral: Arc<Astral>) -> Router {
         )
         .layer(from_fn_with_state(astral.clone(), limit))
         .merge(theirs)
+        .fallback(async || NOTHING_HERE)
         .layer(from_fn(to_the_end))
         .layer(DefaultBodyLimit::max(BIGGEST))
         .with_state(astral)
 }
+
+/// A phone's browser offers an answer without a kind as a file to download.
+pub const NOTHING_HERE: (StatusCode, &str) = (StatusCode::NOT_FOUND, "There's nothing here.\n");
 
 /// Whoever asked can be gone halfway, and others may still have to be told.
 async fn to_the_end(request: Request, next: Next) -> Response {
