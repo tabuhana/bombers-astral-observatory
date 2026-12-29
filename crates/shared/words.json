@@ -1,0 +1,669 @@
+{
+  "change": [
+    {
+      "code": "1234-5678-9012-3456",
+      "do": "add"
+    },
+    {
+      "do": "accept",
+      "id": "01KAFEI0000000000000000000"
+    },
+    {
+      "do": "decline",
+      "id": "01KAFEI0000000000000000000"
+    },
+    {
+      "do": "remove",
+      "id": "01KAFEI0000000000000000000"
+    },
+    {
+      "do": "block",
+      "id": "01KAFEI0000000000000000000"
+    },
+    {
+      "do": "unblock",
+      "id": "01KAFEI0000000000000000000"
+    }
+  ],
+  "changed": [
+    {
+      "went": "done"
+    },
+    {
+      "went": "gone"
+    },
+    {
+      "name": "Kafei",
+      "went": "asked"
+    },
+    {
+      "name": "Kafei",
+      "went": "friends"
+    },
+    {
+      "name": "Kafei",
+      "went": "already"
+    },
+    {
+      "name": "Kafei",
+      "went": "blocked"
+    },
+    {
+      "went": "no-such-code"
+    },
+    {
+      "went": "your-own"
+    }
+  ],
+  "do": [
+    {
+      "do": "write",
+      "friend": "01KAFEI0000000000000000000",
+      "mark": "m1",
+      "reply": 1798000000123,
+      "with": {
+        "name": "map.pdf",
+        "version": "01FILE.bin"
+      },
+      "words": "See you at dawn"
+    },
+    {
+      "at": 1798000000123,
+      "do": "edit",
+      "friend": "01KAFEI0000000000000000000",
+      "words": "At noon"
+    },
+    {
+      "at": 1798000000123,
+      "do": "delete",
+      "friend": "01KAFEI0000000000000000000"
+    },
+    {
+      "at": 1798000000123,
+      "do": "react",
+      "emoji": "🌙",
+      "friend": "01KAFEI0000000000000000000",
+      "on": true
+    },
+    {
+      "at": 1798000000123,
+      "do": "pin",
+      "friend": "01KAFEI0000000000000000000",
+      "on": false
+    },
+    {
+      "at": 1798000000123,
+      "do": "read",
+      "friend": "01KAFEI0000000000000000000"
+    },
+    {
+      "do": "writing",
+      "friend": "01KAFEI0000000000000000000"
+    }
+  ],
+  "look": [
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "look": "page",
+      "many": 50,
+      "near": "newest"
+    },
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "look": "page",
+      "many": 50,
+      "near": {
+        "before": 1798000000123
+      }
+    },
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "look": "page",
+      "many": 50,
+      "near": {
+        "after": 1798000000123
+      }
+    },
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "look": "page",
+      "many": 50,
+      "near": {
+        "around": 1798000000123
+      }
+    },
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "look": "pins"
+    },
+    {
+      "before": 1798000000123,
+      "friend": "01KAFEI0000000000000000000",
+      "look": "search",
+      "words": "dawn"
+    }
+  ],
+  "message": {
+    "answer-with-picture": {
+      "at": 1798000000123,
+      "by": "01KAFEI0000000000000000000",
+      "changed": 7,
+      "edited": false,
+      "file": null,
+      "mark": "m1",
+      "picture": {
+        "high": 1200,
+        "version": "01PICTURE.jpg",
+        "wide": 1600
+      },
+      "pinned": true,
+      "reactions": [
+        {
+          "by": [
+            "01ANJU00000000000000000000"
+          ],
+          "emoji": "🌙"
+        }
+      ],
+      "reply": {
+        "at": 1798000000123,
+        "by": "01KAFEI0000000000000000000",
+        "file": null,
+        "picture": null,
+        "words": "See you at dawn"
+      },
+      "words": ""
+    },
+    "call": {
+      "at": 1798000000123,
+      "by": "01KAFEI0000000000000000000",
+      "call": {
+        "lasted": 65,
+        "video": false
+      },
+      "changed": 7,
+      "edited": false,
+      "file": null,
+      "mark": "m1",
+      "picture": null,
+      "pinned": true,
+      "reactions": [
+        {
+          "by": [
+            "01ANJU00000000000000000000"
+          ],
+          "emoji": "🌙"
+        }
+      ],
+      "reply": null,
+      "words": ""
+    },
+    "deleted": {
+      "at": 1798000000123,
+      "by": "01KAFEI0000000000000000000",
+      "changed": 7,
+      "edited": false,
+      "file": null,
+      "mark": "m1",
+      "picture": null,
+      "pinned": false,
+      "reactions": [],
+      "reply": null,
+      "words": null
+    },
+    "file": {
+      "at": 1798000000123,
+      "by": "01KAFEI0000000000000000000",
+      "changed": 7,
+      "edited": false,
+      "file": {
+        "name": "map.pdf",
+        "size": 120000,
+        "until": 1800592000,
+        "version": "01FILE.bin"
+      },
+      "mark": "m1",
+      "picture": null,
+      "pinned": true,
+      "reactions": [
+        {
+          "by": [
+            "01ANJU00000000000000000000"
+          ],
+          "emoji": "🌙"
+        }
+      ],
+      "reply": null,
+      "words": "See you at dawn"
+    },
+    "words": {
+      "at": 1798000000123,
+      "by": "01KAFEI0000000000000000000",
+      "changed": 7,
+      "edited": false,
+      "file": null,
+      "mark": "m1",
+      "picture": null,
+      "pinned": true,
+      "reactions": [
+        {
+          "by": [
+            "01ANJU00000000000000000000"
+          ],
+          "emoji": "🌙"
+        }
+      ],
+      "reply": null,
+      "words": "See you at dawn"
+    }
+  },
+  "news": [
+    {
+      "asked": [
+        {
+          "id": "01KAFEI0000000000000000000",
+          "name": "Kafei",
+          "picture": null,
+          "since": 1798000000,
+          "status": null
+        }
+      ],
+      "asking": [
+        {
+          "id": "01KAFEI0000000000000000000",
+          "name": "Kafei",
+          "picture": null,
+          "since": 1798000000,
+          "status": null
+        }
+      ],
+      "blocked": [
+        {
+          "id": "01KAFEI0000000000000000000",
+          "name": "Kafei",
+          "picture": null,
+          "since": 1798000000,
+          "status": null
+        }
+      ],
+      "code": "1234-5678-9012-3456",
+      "offline": [
+        {
+          "id": "01KAFEI0000000000000000000",
+          "name": "Kafei",
+          "picture": null,
+          "since": 1798000000,
+          "status": null
+        }
+      ],
+      "online": [
+        {
+          "id": "01KAFEI0000000000000000000",
+          "look": {
+            "nameplate": "dusk"
+          },
+          "name": "Kafei",
+          "picture": "01FACE.png",
+          "since": 1798000000,
+          "status": "away"
+        }
+      ],
+      "says": "friends",
+      "status": "online"
+    },
+    {
+      "chats": [
+        {
+          "changed": 7,
+          "friend": "01KAFEI0000000000000000000",
+          "last": {
+            "at": 1798000000123,
+            "by": "01KAFEI0000000000000000000",
+            "changed": 7,
+            "edited": false,
+            "file": null,
+            "mark": "m1",
+            "picture": null,
+            "pinned": true,
+            "reactions": [
+              {
+                "by": [
+                  "01ANJU00000000000000000000"
+                ],
+                "emoji": "🌙"
+              }
+            ],
+            "reply": null,
+            "words": "See you at dawn"
+          },
+          "new": 2,
+          "read": 1798000000000,
+          "seen": null
+        },
+        {
+          "changed": 7,
+          "friend": "01KAFEI0000000000000000000",
+          "last": {
+            "at": 1798000000123,
+            "by": "01KAFEI0000000000000000000",
+            "changed": 7,
+            "edited": false,
+            "file": null,
+            "mark": "m1",
+            "picture": null,
+            "pinned": true,
+            "reactions": [
+              {
+                "by": [
+                  "01ANJU00000000000000000000"
+                ],
+                "emoji": "🌙"
+              }
+            ],
+            "reply": null,
+            "words": "See you at dawn"
+          },
+          "name": "Kafei",
+          "new": 2,
+          "read": 1798000000000,
+          "seen": null
+        }
+      ],
+      "says": "chats",
+      "you": "01ANJU00000000000000000000"
+    },
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "message": {
+        "at": 1798000000123,
+        "by": "01KAFEI0000000000000000000",
+        "changed": 7,
+        "edited": false,
+        "file": null,
+        "mark": "m1",
+        "picture": null,
+        "pinned": true,
+        "reactions": [
+          {
+            "by": [
+              "01ANJU00000000000000000000"
+            ],
+            "emoji": "🌙"
+          }
+        ],
+        "reply": null,
+        "words": "See you at dawn"
+      },
+      "says": "message"
+    },
+    {
+      "chat": {
+        "changed": 7,
+        "friend": "01KAFEI0000000000000000000",
+        "last": {
+          "at": 1798000000123,
+          "by": "01KAFEI0000000000000000000",
+          "changed": 7,
+          "edited": false,
+          "file": null,
+          "mark": "m1",
+          "picture": null,
+          "pinned": true,
+          "reactions": [
+            {
+              "by": [
+                "01ANJU00000000000000000000"
+              ],
+              "emoji": "🌙"
+            }
+          ],
+          "reply": null,
+          "words": "See you at dawn"
+        },
+        "new": 2,
+        "read": 1798000000000,
+        "seen": null
+      },
+      "says": "chat"
+    },
+    {
+      "friend": "01KAFEI0000000000000000000",
+      "says": "writing"
+    },
+    {
+      "of": "01KAFEI0000000000000000000",
+      "says": "profile"
+    }
+  ],
+  "profile": {
+    "edit": [
+      {
+        "do": "fill",
+        "text": "Runs the inn",
+        "what": "about"
+      },
+      {
+        "do": "clear",
+        "what": "about"
+      },
+      {
+        "do": "dress",
+        "things": {
+          "nameplate": null
+        }
+      },
+      {
+        "do": "show",
+        "to": {
+          "everyone": false,
+          "groups": [
+            "close"
+          ]
+        },
+        "what": "about"
+      },
+      {
+        "do": "join",
+        "friends": [
+          "01KAFEI0000000000000000000"
+        ],
+        "group": "close"
+      },
+      {
+        "do": "leave",
+        "friends": [
+          "01KAFEI0000000000000000000"
+        ],
+        "group": "close"
+      },
+      {
+        "do": "rename",
+        "group": "close",
+        "to": "closest"
+      },
+      {
+        "do": "drop",
+        "group": "close"
+      }
+    ],
+    "edited": [
+      {
+        "went": "done"
+      },
+      {
+        "went": "gone"
+      },
+      {
+        "group": "close",
+        "went": "no-group"
+      },
+      {
+        "went": "not-friends"
+      },
+      {
+        "went": "too-many"
+      },
+      {
+        "went": "wrong",
+        "why": "Too long."
+      }
+    ],
+    "mine": {
+      "groups": [
+        {
+          "friends": [
+            {
+              "id": "01KAFEI0000000000000000000",
+              "look": {
+                "nameplate": "dusk"
+              },
+              "name": "Kafei",
+              "picture": "01FACE.png",
+              "since": 1798000000,
+              "status": "away"
+            }
+          ],
+          "name": "close"
+        }
+      ],
+      "name": "Anju",
+      "things": [
+        {
+          "said": {
+            "place": null,
+            "text": "Runs the inn",
+            "what": "about"
+          },
+          "shown": {
+            "everyone": false,
+            "groups": [
+              "close"
+            ]
+          }
+        },
+        {
+          "said": {
+            "place": null,
+            "text": "01FACE.png",
+            "what": "picture"
+          },
+          "shown": {
+            "everyone": false,
+            "groups": [
+              "close"
+            ]
+          }
+        }
+      ]
+    },
+    "theirs": {
+      "name": "Kafei",
+      "things": [
+        {
+          "place": null,
+          "text": "Runs the inn",
+          "what": "about"
+        },
+        {
+          "place": null,
+          "text": "01FACE.png",
+          "what": "picture"
+        }
+      ]
+    }
+  },
+  "space": {
+    "limit": 1073741824,
+    "things": [
+      {
+        "size": 2300000,
+        "what": "messages"
+      }
+    ],
+    "used": 2300000
+  },
+  "status": [
+    "online",
+    "away",
+    "dnd",
+    "offline"
+  ],
+  "told": [
+    {
+      "went": "done"
+    },
+    {
+      "went": "no",
+      "why": "That isn't there."
+    },
+    {
+      "went": "trouble",
+      "why": "That isn't there."
+    },
+    {
+      "messages": [
+        {
+          "at": 1798000000123,
+          "by": "01KAFEI0000000000000000000",
+          "changed": 7,
+          "edited": false,
+          "file": null,
+          "mark": "m1",
+          "picture": null,
+          "pinned": true,
+          "reactions": [
+            {
+              "by": [
+                "01ANJU00000000000000000000"
+              ],
+              "emoji": "🌙"
+            }
+          ],
+          "reply": null,
+          "words": "See you at dawn"
+        }
+      ],
+      "newer": false,
+      "older": true,
+      "went": "page"
+    },
+    {
+      "matches": [
+        {
+          "friend": "01KAFEI0000000000000000000",
+          "message": {
+            "at": 1798000000123,
+            "by": "01KAFEI0000000000000000000",
+            "changed": 7,
+            "edited": false,
+            "file": null,
+            "mark": "m1",
+            "picture": null,
+            "pinned": true,
+            "reactions": [
+              {
+                "by": [
+                  "01ANJU00000000000000000000"
+                ],
+                "emoji": "🌙"
+              }
+            ],
+            "reply": null,
+            "words": "See you at dawn"
+          }
+        }
+      ],
+      "went": "matches"
+    }
+  ],
+  "uploaded": [
+    {
+      "says": "done",
+      "version": "01FILE.bin"
+    },
+    {
+      "says": "wrong",
+      "why": "There's nothing in that file."
+    }
+  ]
+}

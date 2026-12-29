@@ -201,7 +201,7 @@ pub fn may_read(db: &Connection, me: &str, other: &str) -> Result<bool> {
         || (chat_of(db, me, other)?.is_some() && !blocks(db, me, other)?))
 }
 
-fn find(db: &Connection, chat: i64, at: u64) -> Result<Option<Kept>> {
+pub fn find(db: &Connection, chat: i64, at: u64) -> Result<Option<Kept>> {
     let find = format!("SELECT {COLUMNS} FROM messages WHERE chat = ?1 AND at = ?2");
     let mut find = db.prepare_cached(&find)?;
     Ok(find

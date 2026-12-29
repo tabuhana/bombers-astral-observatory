@@ -85,7 +85,11 @@ impl Site {
     fn file(&self, name: &str, asked: &HeaderMap) -> Option<Response> {
         let file = self.page.get(name)?;
         // A new Astral has a new page, and an old part of it wouldn't fit.
-        let headers = [(CACHE_CONTROL, "no-cache"), (ETAG, file.mark.as_str())];
+        let keep = match has_mark(name) {
+            true => "public, max-age=31536000, immutable",
+            false => "no-cache",
+        };
+        let headers = [(CACHE_CONTROL, keep), (ETAG, file.mark.as_str())];
         let known = asked.get(IF_NONE_MATCH).and_then(|mark| mark.to_str().ok());
         if known.is_some_and(|known| known.contains(&file.mark)) {
             return Some((StatusCode::NOT_MODIFIED, headers).into_response());
@@ -100,6 +104,18 @@ impl Site {
         }
         Some(answer)
     }
+}
+
+/// Such as `index-ou4k932i.js`: another file gets another name.
+fn has_mark(name: &str) -> bool {
+    let mark = name
+        .rsplit_once('.')
+        .and_then(|(start, _)| start.rsplit_once('-'));
+    mark.is_some_and(|(_, mark)| {
+        mark.len() == 8
+            && mark.bytes().any(|one| one.is_ascii_digit())
+            && mark.bytes().all(|one| one.is_ascii_alphanumeric())
+    })
 }
 
 fn kind(name: &str) -> &'static str {
@@ -138,6 +154,14 @@ fn file(astral: &Astral, name: &str, headers: &HeaderMap) -> Response {
     }
 }
 
+/// They may stop being friends at any moment, so a browser keeps nothing of it.
+pub async fn not_kept(request: Request, next: Next) -> Response {
+    let mut answer = next.run(request).await;
+    let no = HeaderValue::from_static("no-store");
+    answer.headers_mut().insert(CACHE_CONTROL, no);
+    answer
+}
+
 /// Other sites under the same name count as this one for a cookie, so whatever changes
 /// something has to come from the page itself.
 pub async fn guard(State(astral): State<Arc<Astral>>, request: Request, next: Next) -> Response {
@@ -170,6 +194,22 @@ pub async fn guard(State(astral): State<Arc<Astral>>, request: Request, next: Ne
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_name_with_a_mark_never_changes() {
+        for name in ["index-ou4k932i.js", "index-0a1b2c3d.css"] {
+            assert!(has_mark(name), "{name}");
+        }
+        for name in [
+            "index.html",
+            "page.js",
+            "touch-icon.png",
+            "icon-calendar.svg",
+            "a-1.js",
+        ] {
+            assert!(!has_mark(name), "{name}");
+        }
+    }
 
     #[test]
     fn everything_in_the_page_is_of_a_known_kind_and_small() {

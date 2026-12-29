@@ -16,6 +16,7 @@ use tokio::time::{sleep, timeout};
 use crate::app::{Astral, Pace};
 use crate::lobbies::Line;
 use crate::messages::{self, Asks};
+use crate::news::By;
 use crate::pages::until_signed_out;
 use crate::room::{Out, text};
 use crate::store::Session;
@@ -158,7 +159,7 @@ async fn hear(
         match serde_json::from_str(&said) {
             Ok(ToAstral::Friends) if !told => {
                 told = true;
-                astral.watch(me, &session.device, out).await?;
+                astral.watch(me, &session.device, out, By::Cup).await?;
                 astral.ask_for_digits(me, &session.device);
                 astral.show_waiting(me, out).await;
             }

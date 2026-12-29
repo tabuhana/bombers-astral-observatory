@@ -220,7 +220,11 @@ impl<'a> Browser<'a> {
     }
 
     pub async fn listens(&self) -> Listening {
-        let answer = self.gets("news").await;
+        self.listens_to("news").await
+    }
+
+    pub async fn listens_to(&self, news: &str) -> Listening {
+        let answer = self.gets(news).await;
         assert_eq!(answer.headers()["content-type"], "text/event-stream");
         let bytes = answer.bytes_stream();
         Listening {

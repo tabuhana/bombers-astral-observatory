@@ -17,11 +17,12 @@ use tokio::time::timeout;
 use ulid::Ulid;
 
 use crate::app::Astral;
+use crate::person::Someone;
 use crate::problem::Problem;
 use crate::profile::{SHOWN, fill};
 use crate::remake::{Made, remake};
 use crate::space::{no_room, space};
-use crate::store::{Session, Store, now, whole};
+use crate::store::{Store, now, whole};
 
 const PICTURE_DOTS: u32 = 1024;
 const BANNER_DOTS: u32 = 2048;
@@ -87,9 +88,9 @@ pub enum NotMade {
 }
 
 /// Puts a picture on someone's own profile. The body is the file itself.
-pub async fn put(
+pub async fn put<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Path(what): Path<String>,
     body: Body,
 ) -> Result<Result<Json<Edited>, StatusCode>, Problem> {
@@ -112,7 +113,7 @@ pub async fn put(
         Err(NotMade::Wrong(why)) => return Ok(Ok(Json(Edited::Wrong { why }))),
     };
 
-    let me = session.person.id;
+    let me = someone.person().id;
     let version = format!("{}.{}", Ulid::generate(), made.ends);
     let file = format!("{me}/{version}");
     let size = made.bytes.len() as u64;
@@ -132,12 +133,12 @@ pub async fn put(
 }
 
 /// Not there and not shown to whoever asks get the same answer.
-pub async fn get(
+pub async fn get<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Path((person, version)): Path<(String, String)>,
 ) -> Result<Response, Problem> {
-    let me = session.person.id;
+    let me = someone.person().id;
     let sees = astral.store.sees(me, person.clone(), version.clone());
     if !sees.await? {
         return Ok(StatusCode::NOT_FOUND.into_response());

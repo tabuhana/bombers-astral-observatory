@@ -12,7 +12,7 @@ use phone::{Browser, Computer, a_note};
 use reqwest::{Client, Method, StatusCode};
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use shared::{FRIENDS, Kind, LetIn, PHONE_CODE, QUICK};
+use shared::{CONNECT, FRIENDS, Kind, LetIn, PHONE_CODE, PROFILE, QUICK, SPACE};
 
 #[tokio::test]
 async fn a_phone_is_let_in_by_the_digits_it_shows() {
@@ -145,8 +145,15 @@ async fn each_key_opens_only_its_own_half() {
     assert_eq!(stolen.gets("me").await.status(), StatusCode::UNAUTHORIZED);
 
     // Neither half is at the address of the other.
+    for path in [PROFILE, SPACE, CONNECT] {
+        let there = Client::new().get(fake.site(path)).bearer_auth(&inn.key);
+        let there = there.send().await.unwrap();
+        assert_eq!(there.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    // This one is a page there, the same for everybody.
     let there = Client::new().get(fake.site(FRIENDS)).bearer_auth(&inn.key);
-    assert_eq!(there.send().await.unwrap().status(), StatusCode::NOT_FOUND);
+    let there = there.send().await.unwrap().text().await.unwrap();
+    assert_eq!(there, "<title>Bombers</title>");
     for path in ["/", "/site/me", "/site/page.js"] {
         let there = Client::new().get(fake.url(path)).send().await.unwrap();
         assert_eq!(there.status(), StatusCode::NOT_FOUND, "{path}");

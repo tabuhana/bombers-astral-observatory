@@ -24,16 +24,16 @@ use crate::call::CallWaits;
 use crate::calls::Calls;
 use crate::codes::Codes;
 use crate::connect::connect;
-use crate::devices;
+use crate::devices::{self, Visitor};
 use crate::discord::Discord;
 use crate::friends;
 use crate::library::{self, Library};
-use crate::limit::{Limit, at_home, limit};
+use crate::limit::{Limit, at_home, limit, pictures_at_home};
 use crate::lobbies::Lobbies;
 use crate::lobby::Waits;
 use crate::look;
 use crate::message_files;
-use crate::messages::Messages;
+use crate::messages::{self, Messages};
 use crate::news::News;
 use crate::one_use::OneUse;
 use crate::online::Online;
@@ -48,7 +48,7 @@ use crate::sign_in::{self, Waiting};
 use crate::site::{self, Site, guard};
 use crate::site_sign_in::{self, Begun};
 use crate::space;
-use crate::store::Store;
+use crate::store::{Session, Store};
 use crate::straight::Joined;
 use crate::themes;
 use crate::wallpapers;
@@ -65,6 +65,7 @@ pub const AT_DISCORD: Duration = Duration::from_secs(10 * 60);
 const FOR_CUP: Duration = Duration::from_secs(10 * 60);
 const CALLS_A_MINUTE: u32 = 60;
 const CALLS_AT_HOME: u32 = 600;
+const PICTURES_AT_HOME: u32 = 1200;
 
 /// All that a request can reach.
 pub struct Astral {
@@ -75,6 +76,8 @@ pub struct Astral {
     pub(crate) waiting: OneUse<Waiting>,
     pub(crate) limit: Limit,
     pub(crate) limit_at_home: Limit,
+    /// For the pictures and files a page shows. Many come at once.
+    pub(crate) limit_of_pictures: Limit,
     pub(crate) places: Places,
     pub(crate) pictures: Pictures,
     pub(crate) library: Library,
@@ -117,6 +120,8 @@ pub struct Pace {
     pub wait: Duration,
     /// How long a quick note is for the computer that fetches it.
     pub hold: Duration,
+    /// How long someone is still here after their page was closed.
+    pub page_stays: Duration,
 }
 
 impl Default for Pace {
@@ -139,6 +144,7 @@ impl Default for Pace {
             code: Duration::from_secs(5 * 60),
             wait: Duration::from_secs(25),
             hold: Duration::from_secs(10 * 60),
+            page_stays: Duration::from_secs(30),
         }
     }
 }
@@ -167,6 +173,7 @@ impl Astral {
             waiting: OneUse::new(FOR_CUP),
             limit: Limit::new(CALLS_A_MINUTE),
             limit_at_home: Limit::new(CALLS_AT_HOME),
+            limit_of_pictures: Limit::new(PICTURES_AT_HOME),
             pace,
         }
     }
@@ -289,14 +296,68 @@ fn site_routes(astral: Arc<Astral>) -> Router {
                 .layer(within(LONGEST_FILE)),
         )
         .layer(from_fn(to_the_end))
+        .merge(site_friends())
         .layer(from_fn_with_state(astral.clone(), at_home))
         .merge(entrance)
+        .merge(site_pictures(&astral))
         // The page itself is many small files, all at once.
         .route("/", get(site::front))
+        // Its own addresses, which it reads itself.
+        .route("/friends", get(site::front))
+        .route("/friends/{id}", get(site::front))
+        .route("/quick", get(site::front))
+        .route("/me", get(site::front))
         .route("/site/{name}", get(site::part))
         .fallback(async || NOTHING_HERE)
         .layer(from_fn_with_state(astral.clone(), guard))
         .with_state(astral)
+}
+
+/// What a page asks about friends and messages, as `cup` does at the other address.
+fn site_friends() -> Router<Arc<Astral>> {
+    let uploads = Router::new()
+        .route("/site/pictures/{what}", put(pictures::put::<Visitor>))
+        .route(
+            "/site/messages/pictures",
+            put(message_files::put_picture::<Visitor>),
+        )
+        .layer(within(LONGEST_PICTURE));
+    let files = Router::new()
+        .route("/site/messages/files", put(message_files::put::<Visitor>))
+        .layer(within(LONGEST_FILE));
+    Router::new()
+        .route("/site/friends", post(friends::change::<Visitor>))
+        .route("/site/status", post(friends::status::<Visitor>))
+        .route(
+            "/site/profile",
+            get(profile::mine::<Visitor>).post(profile::edit::<Visitor>),
+        )
+        .route("/site/profile/{friend}", get(profile::theirs::<Visitor>))
+        .route("/site/chats/do", post(messages::from_page))
+        .route("/site/chats/look", post(messages::look_from_page))
+        .route("/site/space", get(space::mine::<Visitor>))
+        .layer(DefaultBodyLimit::max(BIGGEST_WORDS))
+        .layer(within(LONGEST))
+        .merge(uploads)
+        .merge(files)
+        .layer(from_fn(to_the_end))
+}
+
+fn site_pictures(astral: &Arc<Astral>) -> Router<Arc<Astral>> {
+    let file = "/site/messages/files/{friend}/{version}";
+    Router::new()
+        .route(
+            "/site/pictures/{person}/{version}",
+            get(pictures::get::<Visitor>),
+        )
+        .layer(within(LONGEST_PICTURE))
+        .merge(
+            Router::new()
+                .route(file, get(message_files::get::<Visitor>))
+                .layer(within(LONGEST_FILE)),
+        )
+        .layer(from_fn(site::not_kept))
+        .layer(from_fn_with_state(astral.clone(), pictures_at_home))
 }
 
 fn routes(astral: Arc<Astral>) -> Router {
@@ -314,7 +375,7 @@ fn routes(astral: Arc<Astral>) -> Router {
             Router::new()
                 .route(
                     &format!("{PICTURES}/{{person}}/{{version}}"),
-                    get(pictures::get),
+                    get(pictures::get::<Session>),
                 )
                 .layer(within(LONGEST_PICTURE)),
         )
@@ -323,7 +384,7 @@ fn routes(astral: Arc<Astral>) -> Router {
                 .route(&format!("{QUICK}/{{id}}/{{part}}"), get(quick::file))
                 .route(
                     &format!("{MESSAGE_FILES}/{{friend}}/{{version}}"),
-                    get(message_files::get),
+                    get(message_files::get::<Session>),
                 )
                 .layer(within(LONGEST_FILE)),
         )
@@ -336,21 +397,30 @@ fn routes(astral: Arc<Astral>) -> Router {
         .route("/sign-in/back", get(sign_in::back))
         .route(CLAIM, post(sign_in::claim))
         .route(CONNECT, get(connect))
-        .route(FRIENDS, get(friends::list).post(friends::change))
-        .route(STATUS, post(friends::status))
+        .route(FRIENDS, get(friends::list).post(friends::change::<Session>))
+        .route(STATUS, post(friends::status::<Session>))
         .route(PLACES, post(look))
-        .route(SPACE, get(space::mine))
+        .route(SPACE, get(space::mine::<Session>))
         .route(ADMIN, get(admin::everyone).post(admin::decide))
         .route(LIBRARY, get(library::list))
         .route(&format!("{LIBRARY}/{{file}}"), get(library::file))
-        .route(PROFILE, get(profile::mine).post(profile::edit))
-        .route(&format!("{PROFILE}/{{friend}}"), get(profile::theirs))
+        .route(
+            PROFILE,
+            get(profile::mine::<Session>).post(profile::edit::<Session>),
+        )
+        .route(
+            &format!("{PROFILE}/{{friend}}"),
+            get(profile::theirs::<Session>),
+        )
         // An open line has already answered by the time this could cut it.
         .layer(within(LONGEST))
         .merge(
             Router::new()
-                .route(&format!("{PICTURES}/{{what}}"), put(pictures::put))
-                .route(MESSAGE_PICTURES, put(message_files::put_picture))
+                .route(
+                    &format!("{PICTURES}/{{what}}"),
+                    put(pictures::put::<Session>),
+                )
+                .route(MESSAGE_PICTURES, put(message_files::put_picture::<Session>))
                 .route(
                     &format!("{THEMES}/{{key}}/{{which}}/{{mark}}"),
                     put(wallpapers::put),
@@ -359,7 +429,7 @@ fn routes(astral: Arc<Astral>) -> Router {
         )
         .merge(
             Router::new()
-                .route(MESSAGE_FILES, put(message_files::put))
+                .route(MESSAGE_FILES, put(message_files::put::<Session>))
                 .layer(within(LONGEST_FILE)),
         )
         .layer(from_fn_with_state(astral.clone(), limit))

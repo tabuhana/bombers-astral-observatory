@@ -12,6 +12,7 @@ use shared::{Change, Changed, Friends, Other, PICTURE, ROW, Status, friend_code}
 
 use crate::app::Astral;
 use crate::chats::chat_of;
+use crate::person::Someone;
 use crate::problem::Problem;
 use crate::profile::SHOWN;
 use crate::store::{Session, Store, now};
@@ -37,12 +38,12 @@ pub(crate) async fn friends_of(astral: &Astral, me: String) -> Result<Friends> {
     Ok(friends)
 }
 
-pub async fn status(
+pub async fn status<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Json(status): Json<Status>,
 ) -> Result<StatusCode, Problem> {
-    let me = session.person.id;
+    let me = someone.person().id;
     let seen = astral.store.show(me.clone(), status).await?;
     astral.news.about(&me);
     if seen {
@@ -51,12 +52,12 @@ pub async fn status(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn change(
+pub async fn change<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Json(change): Json<Change>,
 ) -> Result<Json<Changed>, Problem> {
-    let me = session.person.id;
+    let me = someone.person().id;
     let parts = matches!(
         change,
         Change::Remove { .. } | Change::Block { .. } | Change::Unblock { .. }

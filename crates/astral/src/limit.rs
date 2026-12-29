@@ -56,6 +56,16 @@ pub async fn at_home(
     within(&astral.limit_at_home, from, request, next).await
 }
 
+/// The same for the pictures in a page, so that they never keep a message waiting.
+pub async fn pictures_at_home(
+    State(astral): State<Arc<Astral>>,
+    from: ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    within(&astral.limit_of_pictures, from, request, next).await
+}
+
 async fn within(
     limit: &Limit,
     ConnectInfo(from): ConnectInfo<SocketAddr>,

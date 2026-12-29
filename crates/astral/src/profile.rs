@@ -17,8 +17,9 @@ use ulid::Ulid;
 
 use crate::app::Astral;
 use crate::friends::are_friends;
+use crate::person::Someone;
 use crate::problem::Problem;
-use crate::store::{Session, Store};
+use crate::store::Store;
 
 const MOST_GROUPS: i64 = 50;
 
@@ -32,26 +33,26 @@ pub(crate) const SHOWN: &str = "(everyone OR EXISTS (
     WHERE shown.person = profile.person AND shown.what = profile.what
     AND members.friend = ?2))";
 
-pub async fn mine(
+pub async fn mine<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
 ) -> Result<Json<Mine>, Problem> {
-    Ok(Json(astral.store.mine(session.person.id).await?))
+    Ok(Json(astral.store.mine(someone.person().id).await?))
 }
 
 /// Someone who isn't a friend and someone who isn't there get the same answer.
-pub async fn theirs(
+pub async fn theirs<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Path(friend): Path<String>,
 ) -> Result<Result<Json<Theirs>, StatusCode>, Problem> {
-    let theirs = astral.store.theirs(session.person.id, friend).await?;
+    let theirs = astral.store.theirs(someone.person().id, friend).await?;
     Ok(theirs.map(Json).ok_or(StatusCode::NOT_FOUND))
 }
 
-pub async fn edit(
+pub async fn edit<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Json(edit): Json<Edit>,
 ) -> Result<Json<Edited>, Problem> {
     // The list of places is a file of its own, so it's asked first.
@@ -63,7 +64,7 @@ pub async fn edit(
         edit,
         Edit::Clear { .. } | Edit::Fill { .. } | Edit::Dress { .. }
     );
-    let me = session.person.id;
+    let me = someone.person().id;
     let went = astral.store.edit(me.clone(), edit, place).await?;
     if takes_off {
         astral.pictures.tidy_soon();

@@ -1,17 +1,23 @@
 //! Passes what friends write to each other on to every one of their computers.
 //! What a message says never goes in the log.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use anyhow::Result;
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
 use shared::{Chat, Do, FromAstral, LookUp, Message, Told};
 use tokio::sync::{Mutex, Semaphore, mpsc};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::app::Astral;
 use crate::call_file::Line;
 use crate::chats::as_told_to;
+use crate::devices::Visitor;
+use crate::news::By;
 use crate::room::{Out, text};
 use crate::seal::Seal;
 
@@ -20,6 +26,8 @@ const LONGEST_PAGE: usize = 200;
 const MOST_WAITING: usize = 256;
 /// How much of `Pace::change` can be used up at once.
 const AT_ONCE: Duration = Duration::from_secs(10);
+/// How long one change waits for its turn.
+const LONGEST_WAIT: Duration = Duration::from_secs(5);
 /// How many people are looked something up for at once.
 const LOOKING: usize = 4;
 
@@ -33,6 +41,8 @@ pub struct Messages {
     // So what someone hears last is how it is.
     telling: Mutex<()>,
     looking: Semaphore,
+    /// Until when everyone's changes are paid for.
+    paid: std::sync::Mutex<HashMap<String, Instant>>,
 }
 
 /// What one computer asks. Each kind goes one after another.
@@ -76,12 +86,43 @@ impl Messages {
             seal,
             telling: Mutex::default(),
             looking: Semaphore::new(LOOKING),
+            paid: Default::default(),
         }
     }
 
     pub fn seal(&self) -> Option<&Arc<Seal>> {
         self.seal.as_ref()
     }
+
+    /// When someone's next change can be done, on whichever device of theirs it was. None
+    /// when that is too far off.
+    fn turn(&self, person: &str, costs: Duration, longest: Duration) -> Option<Instant> {
+        let mut all = self.paid.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        all.retain(|_, paid| *paid > now);
+        let paid = all.entry(person.to_string()).or_insert(now);
+        if *paid + costs > now + AT_ONCE + longest {
+            return None;
+        }
+        *paid += costs;
+        Some(paid.checked_sub(AT_ONCE).unwrap_or(now))
+    }
+}
+
+impl Messages {
+    /// False when it would be too long, and then nothing was done.
+    async fn waits_turn(&self, person: &str, costs: Duration) -> bool {
+        match self.turn(person, costs, LONGEST_WAIT) {
+            Some(turn) => sleep_until(turn).await,
+            None => return false,
+        }
+        true
+    }
+}
+
+/// What friends notice of it only for a moment costs nothing.
+fn counts(what: &Do) -> bool {
+    !matches!(what, Do::Read { .. } | Do::Writing { .. })
 }
 
 fn answer(out: &Out, ask: u32, told: Told) {
@@ -94,6 +135,36 @@ fn trouble(error: &anyhow::Error) -> Told {
     Told::Trouble { why }
 }
 
+/// A line that drops halfway doesn't keep the friend from hearing it.
+async fn apart(astral: &Arc<Astral>, me: &str, what: Do) -> Told {
+    let (astral, me) = (astral.clone(), me.to_string());
+    let told = tokio::spawn(async move { astral.does(&me, what).await }).await;
+    let told = told.unwrap_or_else(|error| Err(error.into()));
+    told.unwrap_or_else(|error| trouble(&error))
+}
+
+/// The same as a computer asks over its line, for a browser.
+pub async fn from_page(
+    State(astral): State<Arc<Astral>>,
+    visitor: Visitor,
+    Json(what): Json<Do>,
+) -> Result<Json<Told>, StatusCode> {
+    let me = visitor.person.id;
+    if counts(&what) && !astral.messages.waits_turn(&me, astral.pace.change).await {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    Ok(Json(apart(&astral, &me, what).await))
+}
+
+pub async fn look_from_page(
+    State(astral): State<Arc<Astral>>,
+    visitor: Visitor,
+    Json(what): Json<LookUp>,
+) -> Json<Told> {
+    let told = astral.looks(visitor.person.id, what).await;
+    Json(told.unwrap_or_else(|error| trouble(&error)))
+}
+
 /// Does what one computer asks, for as long as its line is open.
 pub async fn work(astral: &Arc<Astral>, me: &str, out: &Out, asked: Asked) {
     tokio::join!(
@@ -104,17 +175,14 @@ pub async fn work(astral: &Arc<Astral>, me: &str, out: &Out, asked: Asked) {
 }
 
 async fn changes(astral: &Arc<Astral>, me: &str, out: &Out, mut asked: mpsc::Receiver<(u32, Do)>) {
-    let mut paid = Instant::now();
     while let Some((ask, what)) = asked.recv().await {
-        if !matches!(what, Do::Read { .. } | Do::Writing { .. }) {
-            paid = paid.max(Instant::now()) + astral.pace.change;
-            sleep_until(paid.checked_sub(AT_ONCE).unwrap_or(paid)).await;
+        if counts(&what) {
+            // What a line asks waits here one after another, however long that is.
+            while !astral.messages.waits_turn(me, astral.pace.change).await {
+                sleep(LONGEST_WAIT).await;
+            }
         }
-        // Apart, so a line that drops halfway doesn't keep the friend from hearing it.
-        let (astral, me) = (astral.clone(), me.to_string());
-        let told = tokio::spawn(async move { astral.does(&me, what).await }).await;
-        let told = told.unwrap_or_else(|error| Err(error.into()));
-        answer(out, ask, told.unwrap_or_else(|error| trouble(&error)));
+        answer(out, ask, apart(astral, me, what).await);
     }
 }
 
@@ -232,9 +300,15 @@ impl Astral {
     }
 
     /// The same for someone who starts watching. Nothing about a chat comes before it.
-    pub(crate) async fn watch(&self, person: &str, device: &str, out: &Arc<Out>) -> Result<()> {
+    pub(crate) async fn watch(
+        &self,
+        person: &str,
+        device: &str,
+        out: &Arc<Out>,
+        by: By,
+    ) -> Result<()> {
         let _turn = self.messages.telling.lock().await;
-        self.news.watch(person, device, out.clone());
+        self.news.watch(person, device, out.clone(), by);
         self.send_chats(person, Some(out)).await
     }
 

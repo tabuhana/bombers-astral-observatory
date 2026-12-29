@@ -33,6 +33,32 @@ struct Watcher {
     /// What every page looked like then.
     pages: Option<Pages>,
     own: Option<Own>,
+    by: By,
+}
+
+/// What a line is held open by.
+#[derive(Clone, Copy, PartialEq)]
+pub enum By {
+    Cup,
+    /// It hears of friends and messages, and nothing else.
+    Page,
+}
+
+impl Watcher {
+    fn tell(&self, what: &FromAstral) {
+        let for_pages = matches!(
+            what,
+            FromAstral::Friends(_)
+                | FromAstral::Profile { .. }
+                | FromAstral::Chats { .. }
+                | FromAstral::Chat { .. }
+                | FromAstral::Message { .. }
+                | FromAstral::Writing { .. }
+        );
+        if self.by == By::Cup || for_pages {
+            self.out.sure(text(what));
+        }
+    }
 }
 
 /// What only they themselves see.
@@ -52,13 +78,14 @@ struct Changed {
 }
 
 impl News {
-    pub fn watch(&self, person: &str, device: &str, out: Arc<Out>) {
+    pub fn watch(&self, person: &str, device: &str, out: Arc<Out>, by: By) {
         let watcher = Watcher {
             out,
             device: device.to_string(),
             heard: None,
             pages: None,
             own: None,
+            by,
         };
         let mut watching = lock(&self.watching);
         watching
@@ -127,7 +154,7 @@ impl News {
     /// To everything they have open.
     pub fn send_to(&self, person: &str, what: &FromAstral) {
         for one in lock(&self.watching).get(person).into_iter().flatten() {
-            one.out.sure(text(what));
+            one.tell(what);
         }
     }
 
@@ -136,7 +163,7 @@ impl News {
         let watching = lock(&self.watching);
         let theirs = watching.get(person).into_iter().flatten();
         for one in theirs.filter(|one| one.device == device) {
-            one.out.sure(text(what));
+            one.tell(what);
         }
     }
 
@@ -145,11 +172,11 @@ impl News {
         for one in watching.get_mut(person).into_iter().flatten() {
             let was = one.own.replace(own.clone());
             if was.as_ref().map(|was| &was.themes) != Some(&own.themes) {
-                one.out.sure(text(&FromAstral::Themes(own.themes.clone())));
+                one.tell(&FromAstral::Themes(own.themes.clone()));
             }
             if was.map(|was| was.waiting) != Some(own.waiting) {
                 let waiting = own.waiting;
-                one.out.sure(text(&FromAstral::Quick { waiting }));
+                one.tell(&FromAstral::Quick { waiting });
             }
         }
     }
@@ -158,7 +185,7 @@ impl News {
         let mut watching = lock(&self.watching);
         for one in watching.get_mut(person).into_iter().flatten() {
             if one.heard.as_ref() != Some(friends) {
-                one.out.sure(text(&FromAstral::Friends(friends.clone())));
+                one.tell(&FromAstral::Friends(friends.clone()));
                 one.heard = Some(friends.clone());
             }
             let was = one.pages.replace(pages.clone()).unwrap_or_default();
@@ -166,7 +193,7 @@ impl News {
                 // A new friend's comes with the list.
                 if was.get(of).is_some_and(|was| was != page) {
                     let of = of.clone();
-                    one.out.sure(text(&FromAstral::Profile { of }));
+                    one.tell(&FromAstral::Profile { of });
                 }
             }
         }

@@ -9,18 +9,19 @@ use rusqlite::{Connection, OptionalExtension};
 use shared::{Space, Takes, size};
 
 use crate::app::Astral;
+use crate::person::Someone;
 use crate::problem::Problem;
-use crate::store::{Session, Store, whole};
+use crate::store::{Store, whole};
 
 /// What someone may keep. NULL for an admin, who has no limit.
 pub const LIMIT: &str = "CASE WHEN people.role IS NULL THEN
     coalesce(people.space, (SELECT number FROM settings WHERE what = 'space')) END";
 
-pub async fn mine(
+pub async fn mine<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
 ) -> Result<Json<Space>, Problem> {
-    let me = session.person.id;
+    let me = someone.person().id;
     let space = astral.store.with(move |db| space(db, &me)).await?;
     Ok(Json(space))
 }

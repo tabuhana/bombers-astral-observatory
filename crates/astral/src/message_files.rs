@@ -8,22 +8,24 @@ use axum::Json;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::http::header::CONTENT_DISPOSITION;
 use axum::response::{IntoResponse, Response};
 use bucket::Bucket;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use shared::{
-    Attached, FILE_STAYS, LARGEST_FILE, LARGEST_PICTURE, Picture, Uploaded, picture_type,
+    Attached, FILE_STAYS, LARGEST_FILE, LARGEST_PICTURE, Picture, Uploaded, picture_type, safe_name,
 };
 use tokio::sync::OwnedSemaphorePermit;
 use ulid::Ulid;
 
 use crate::app::Astral;
-use crate::chats::{chat_of, may_read};
+use crate::chats::{chat_of, find, may_read};
+use crate::person::Someone;
 use crate::pictures::{NEVER_CAME, NotMade, shown};
 use crate::problem::Problem;
 use crate::seal::Seal;
 use crate::space::{no_room, space};
-use crate::store::{Session, Store, now, whole};
+use crate::store::{Store, now, whole};
 
 const DOTS: u32 = 2048;
 const ANY: &str = "application/octet-stream";
@@ -31,7 +33,11 @@ const ANY: &str = "application/octet-stream";
 type Went = Result<Result<Json<Uploaded>, StatusCode>, Problem>;
 
 /// Takes a picture for a message that is about to be written. The body is the file.
-pub async fn put_picture(State(astral): State<Arc<Astral>>, session: Session, body: Body) -> Went {
+pub async fn put_picture<S: Someone>(
+    State(astral): State<Arc<Astral>>,
+    someone: S,
+    body: Body,
+) -> Went {
     let Some((bucket, seal)) = astral.closed_bucket() else {
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     };
@@ -45,11 +51,11 @@ pub async fn put_picture(State(astral): State<Arc<Astral>>, session: Session, bo
         dots: Some((made.wide, made.high)),
         bytes: made.bytes,
     };
-    keep(&astral, bucket, seal, session.person.id, new).await
+    keep(&astral, bucket, seal, someone.person().id, new).await
 }
 
 /// The same for any other file. Nothing ever looks at what's in it.
-pub async fn put(State(astral): State<Arc<Astral>>, session: Session, body: Body) -> Went {
+pub async fn put<S: Someone>(State(astral): State<Arc<Astral>>, someone: S, body: Body) -> Went {
     let Some((bucket, seal)) = astral.closed_bucket() else {
         return Ok(Err(StatusCode::SERVICE_UNAVAILABLE));
     };
@@ -66,7 +72,7 @@ pub async fn put(State(astral): State<Arc<Astral>>, session: Session, body: Body
         dots: None,
         bytes: bytes.into(),
     };
-    keep(&astral, bucket, seal, session.person.id, new).await
+    keep(&astral, bucket, seal, someone.person().id, new).await
 }
 
 struct New {
@@ -111,18 +117,19 @@ struct Books {
 }
 
 /// Not there and not theirs to see get the same answer.
-pub async fn get(
+pub async fn get<S: Someone>(
     State(astral): State<Arc<Astral>>,
-    session: Session,
+    someone: S,
     Path((friend, version)): Path<(String, String)>,
 ) -> Result<Response, Problem> {
     let kind = picture_type(&version);
-    let file = astral.store.file_in(session.person.id, friend, version);
-    let Some(file) = file.await? else {
-        return Ok(StatusCode::NOT_FOUND.into_response());
-    };
     let Some((bucket, seal)) = astral.closed_bucket() else {
         return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+    };
+    let me = someone.person().id;
+    let file = astral.store.file_in(seal.clone(), me, friend, version);
+    let Some((file, name)) = file.await? else {
+        return Ok(StatusCode::NOT_FOUND.into_response());
     };
     let turn = match kind {
         Some(_) => None,
@@ -137,13 +144,32 @@ pub async fn get(
         Ok(sealed) => {
             let bytes = open(seal, &file, &sealed)?;
             let bytes = Bytes::from_owner(Giving { bytes, _turn: turn });
-            Ok(shown(kind.unwrap_or(ANY), Body::from(bytes)))
+            let mut answer = shown(kind.unwrap_or(ANY), Body::from(bytes));
+            // A browser never opens one, but saves it under this name.
+            if let Some(name) = name {
+                let to_save = to_save(&name).parse()?;
+                answer.headers_mut().insert(CONTENT_DISPOSITION, to_save);
+            }
+            Ok(answer)
         }
         Err(why) => {
             eprintln!("problem: {why:#}");
             Ok(StatusCode::SERVICE_UNAVAILABLE.into_response())
         }
     }
+}
+
+fn to_save(name: &str) -> String {
+    let name: String = safe_name(name)
+        .bytes()
+        .map(
+            |byte| match byte.is_ascii_alphanumeric() || b"-_.".contains(&byte) {
+                true => char::from(byte).to_string(),
+                false => format!("%{byte:02X}"),
+            },
+        )
+        .collect();
+    format!("attachment; filename*=UTF-8''{name}")
 }
 
 /// Gives its turn back once all of it is sent.
@@ -277,16 +303,32 @@ impl Store {
         .await
     }
 
-    async fn file_in(&self, me: String, friend: String, version: String) -> Result<Option<String>> {
+    /// Where it is, and what a file is called.
+    async fn file_in(
+        &self,
+        seal: Arc<Seal>,
+        me: String,
+        friend: String,
+        version: String,
+    ) -> Result<Option<(String, Option<String>)>> {
         self.with(move |db| {
             if !may_read(db, &me, &friend)? {
                 return Ok(None);
             }
-            let chat = chat_of(db, &me, &friend)?;
-            let file = "SELECT file FROM message_files WHERE version = ?1 AND chat = ?2
+            let Some(chat) = chat_of(db, &me, &friend)? else {
+                return Ok(None);
+            };
+            let file = "SELECT file, at FROM message_files WHERE version = ?1 AND chat = ?2
                 AND (until IS NULL OR until > ?3)";
-            let file = db.query_row(file, params![version, chat, now()?], |row| row.get(0));
-            Ok(file.optional()?)
+            let file = db.query_row(file, params![version, chat, now()?], |row| {
+                Ok((row.get(0)?, whole(row, 1)?))
+            });
+            let Some((file, at)) = file.optional()? else {
+                return Ok(None);
+            };
+            let message = find(db, chat, at)?;
+            let said = message.map(|message| message.said(&seal)).transpose()?;
+            Ok(Some((file, said.flatten().and_then(|said| said.file))))
         })
         .await
     }

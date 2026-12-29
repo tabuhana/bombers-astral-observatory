@@ -7,8 +7,27 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
 use crate::app::Astral;
+use crate::devices::Visitor;
 use crate::problem::Problem;
-use crate::store::Session;
+use crate::store::{Person, Session};
+
+/// Whoever is signed in, at a computer or in a browser. What asks for one is the same for
+/// both.
+pub trait Someone: FromRequestParts<Arc<Astral>, Rejection = Response> + Send + 'static {
+    fn person(self) -> Person;
+}
+
+impl Someone for Session {
+    fn person(self) -> Person {
+        self.person
+    }
+}
+
+impl Someone for Visitor {
+    fn person(self) -> Person {
+        self.person
+    }
+}
 
 // The one place that says who is asking. A route that takes a `Session` can't
 // be reached without a key.
