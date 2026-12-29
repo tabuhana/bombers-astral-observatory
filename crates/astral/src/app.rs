@@ -2,17 +2,17 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::serve::ListenerExt;
+use axum::{Json, Router};
 use bucket::Bucket;
 use shared::{
-    ADMIN, CLAIM, CONNECT, DEVICES, FRIENDS, GOT, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES,
-    PHONE_CODE, PHONE_DIGITS, PICTURES, PLACES, PROFILE, QUICK, SIGN_IN, SPACE, STATUS, Start,
+    ADMIN, CLAIM, CONNECT, DEVICES, FRIENDS, GOT, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES, OLD,
+    Old, PHONE_CODE, PHONE_DIGITS, PICTURES, PLACES, PROFILE, QUICK, SIGN_IN, SPACE, STATUS, Start,
     THEMES, WALLPAPERS,
 };
 use tokio::net::TcpListener;
@@ -391,6 +391,7 @@ fn routes(astral: Arc<Astral>) -> Router {
         .layer(from_fn_with_state(astral.clone(), at_home));
     Router::new()
         .route("/health", get(health))
+        .route(OLD, get(old))
         .route(PHONE_CODE, post(devices::show).delete(devices::hide))
         .route(PHONE_DIGITS, post(devices::digits))
         .route(SIGN_IN, get(sign_in::start))
@@ -461,6 +462,12 @@ fn within(longest: Duration) -> TimeoutLayer {
 async fn health(State(astral): State<Arc<Astral>>) -> Result<&'static str, Problem> {
     astral.store.check().await?;
     Ok("ok")
+}
+
+/// Bombers from before Astral only offers to connect once this says yes.
+async fn old(State(astral): State<Arc<Astral>>) -> Result<Json<Old>, Problem> {
+    let copied = astral.store.old_before().await?.whole;
+    Ok(Json(Old { copied }))
 }
 
 #[cfg(test)]

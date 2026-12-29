@@ -11,8 +11,14 @@ use astral::old::{Numbers, State};
 use fake::Fake;
 use fake::buckets::DOT;
 use reqwest::Client;
-use shared::{Change, Do, FromAstral, PROFILE, Status};
+use shared::{Change, Do, FromAstral, OLD, Old, PROFILE, Status};
 use there::{DAY, Here, There, account, picture};
+
+/// What anyone hears, without a key.
+async fn copied(fake: &Fake) -> bool {
+    let answer = Client::new().get(fake.url(OLD)).send().await.unwrap();
+    answer.json::<Old>().await.unwrap().copied
+}
 
 /// Whether nothing is left to do.
 async fn is_quiet(there: &There, fake: &Fake) {
@@ -351,12 +357,24 @@ async fn a_run_that_breaks_off_goes_on_where_it_was() {
     assert!(there.tries(&fake).await.is_err());
     let before = fake.store.old_before().await.unwrap();
     assert!(before.upto == 100 && !before.whole);
+    assert!(!copied(&fake).await);
 
     fake.bucket
         .down
         .store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(there.run(&fake).await.0.messages, 50);
+    assert!(copied(&fake).await);
     is_quiet(&there, &fake).await;
+
+    // Once it was all here it stays so, also when a later run breaks off.
+    let more = there.write("kafei", "anju", "One more");
+    there.change(&more, |message| message.picture = true);
+    there.puts("messages", &more, "image", DOT);
+    let down = &fake.bucket.down;
+    down.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(there.tries(&fake).await.is_err());
+    assert!(copied(&fake).await);
+    there.messages.pop();
     let mut anju = Here::new(&fake, "anju").await;
     let kafei = account(&fake, "kafei").await;
     let page = anju.page(&kafei).await;
@@ -465,6 +483,7 @@ async fn looking_changes_nothing() {
     let copy = Store::open(beside.path()).unwrap();
     let looked = there.brings(&fake, &copy, there.says(0), false).await;
     let looked = looked.unwrap().0;
+    assert!(!copied(&fake).await);
     assert!(fake.bucket.names().is_empty());
     let nobody = fake.store.find("anju's Discord".to_string());
     assert_eq!(nobody.await.unwrap(), None);

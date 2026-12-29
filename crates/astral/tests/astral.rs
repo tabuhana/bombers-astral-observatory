@@ -11,7 +11,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Response, StatusCode, redirect};
 use reqwest_websocket::{Message, Upgrade, WebSocket};
 use shared::{
-    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, PLACES, PROFILE,
+    Back, CLAIM, CONNECT, Claim, Claimed, Device, FRIENDS, FromAstral, Kind, OLD, PLACES, PROFILE,
     SIGN_IN, STATUS, Start, fingerprint,
 };
 
@@ -265,6 +265,7 @@ async fn a_sign_in_no_cup_would_ask_for_is_refused() {
 async fn a_stranger_calling_too_often_is_stopped_at_every_door() {
     for door in [
         "/health",
+        OLD,
         SIGN_IN,
         "/sign-in/back",
         CLAIM,

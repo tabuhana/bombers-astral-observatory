@@ -12,6 +12,7 @@ mod lobbies;
 mod messages;
 mod name;
 mod news;
+mod old;
 mod outbox;
 mod pictures;
 mod places;
@@ -54,6 +55,7 @@ pub use messages::{
 };
 pub use name::good_name;
 pub use news::News;
+pub use old::{OLD, Old};
 pub use outbox::Outbox;
 pub use pictures::{LARGEST_PICTURE, PICTURES, picture_type};
 pub use places::{Found, Look, PLACES, Place};
