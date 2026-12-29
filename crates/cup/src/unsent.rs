@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 use shared::Unsent;
 
 const MOST: usize = 200;
+pub const LIST: &str = "unsent.json";
+pub const FILES: &str = "unsent";
 
 #[derive(Default, Serialize, Deserialize)]
 struct List {
@@ -29,11 +31,15 @@ pub struct ToWrite {
 
 impl ToWrite {
     pub fn read(folder: &Path) -> Self {
-        let file = folder.join("unsent.json");
-        let list = fs::read(&file).ok();
-        let list = list.and_then(|list| serde_json::from_slice(&list).ok());
-        let list: List = list.unwrap_or_default();
-        let files = folder.join("unsent");
+        let file = folder.join(LIST);
+        let files = folder.join(FILES);
+        let mut list = list(&file);
+        // The folder may have been moved since.
+        for copy in list.messages.iter_mut().filter_map(|one| one.file.as_mut()) {
+            if let Some(name) = copy.file_name() {
+                *copy = files.join(name);
+            }
+        }
         let here = Self { file, files, list };
         here.tidy();
         here
@@ -137,6 +143,17 @@ impl ToWrite {
         fs::write(&new, serde_json::to_vec(&self.list)?)?;
         Ok(fs::rename(&new, &self.file)?)
     }
+}
+
+fn list(file: &Path) -> List {
+    let list = fs::read(file).ok();
+    let list = list.and_then(|list| serde_json::from_slice(&list).ok());
+    list.unwrap_or_default()
+}
+
+/// How many messages wait in this folder.
+pub fn unsent(folder: &Path) -> usize {
+    list(&folder.join(LIST)).messages.len()
 }
 
 #[cfg(test)]

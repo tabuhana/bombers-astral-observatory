@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use astral::Pace;
-use cup::{Get, Home, Not, Reason, Told, get};
+use cup::{Get, Home, Not, Reason, Told, get, still_good};
 use fake::{Fake, reach};
 use library::{Did, Library, New, Seal, go_over};
 use shared::{FILES, LIST, LibraryKeys, List, Need, Sealed, new_secret};
@@ -635,4 +635,41 @@ async fn astral_hands_out_only_the_library() {
     let without = Fake::start_with(|astral| astral.with_library(None)).await;
     let none = http.get(without.url("/library")).send().await.unwrap();
     assert_eq!(none.status(), 503);
+}
+
+#[tokio::test]
+async fn what_came_can_be_checked_again_later() {
+    let (fake, library) = start().await;
+    let pc = Computer::new(&fake, &library);
+    let bombers = ("bombers", "27.0.0");
+    put(&library, bombers, "all of it", 0, &[]).await.unwrap();
+    pc.gets("bombers").await;
+    let folder = pc.shelf().join("bombers/27.0.0");
+    let one = Need {
+        thing: "bombers".to_string(),
+        version: "27.0.0".to_string(),
+    };
+    let good = || still_good(&pc.home, &pc.keys, &one, &folder).unwrap();
+    assert!(good());
+
+    let file = folder.join("art/what.txt");
+    fs::write(&file, "something else").unwrap();
+    assert!(!good(), "changed");
+    fs::write(&file, "all of it").unwrap();
+    let beside = folder.join("version.dll");
+    fs::write(&beside, "").unwrap();
+    assert!(!good(), "something beside it");
+    fs::remove_file(beside).unwrap();
+    assert!(good());
+
+    let other = Need {
+        version: "28.0.0".to_string(),
+        ..one.clone()
+    };
+    assert!(!still_good(&pc.home, &pc.keys, &other, &folder).unwrap());
+    let keys = LibraryKeys {
+        key: Seal::new(&new_secret().unwrap()).unwrap().public(),
+        spare: None,
+    };
+    assert!(still_good(&pc.home, &keys, &one, &folder).is_err());
 }

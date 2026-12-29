@@ -11,7 +11,7 @@ use crate::beside::Beside;
 use crate::local::{Answer, Ask, ask};
 use crate::name::Typed;
 use crate::stay::{Began, start};
-use crate::{Cup, Keys};
+use crate::{Cup, Keys, Stays};
 
 const LONGEST_GOODBYE: Duration = Duration::from_secs(5);
 const AGAIN: Duration = Duration::from_millis(100);
@@ -59,7 +59,7 @@ impl fmt::Display for NotOn {
 }
 
 /// Whoever is signing in, at a terminal or a screen.
-pub(crate) trait Guest {
+pub trait Guest: Send + Sync {
     /// Whether they may be asked to sign in.
     fn is_there(&self) -> bool {
         true
@@ -68,7 +68,11 @@ pub(crate) trait Guest {
     fn browser(&self, page: &str);
     /// What they want to be called, or None for the suggested name. `why` is what was
     /// wrong with the last one.
-    async fn name(&self, suggested: Option<&str>, why: Option<&str>) -> Result<Option<String>>;
+    fn name(
+        &self,
+        suggested: Option<&str>,
+        why: Option<&str>,
+    ) -> impl Future<Output = Result<Option<String>>> + Send;
 }
 
 impl Cup {
@@ -96,9 +100,9 @@ impl Cup {
 
     /// Whoever types `cup on` means for it to stay on, also when Bombers turned it on.
     async fn stays(&self) -> Result<()> {
-        let on = ask(&self.home, &Ask::Who).await?;
+        let on = self.asks(Ask::Who).await?;
         if matches!(on, Some(Answer::On { with: Some(_), .. })) {
-            ask(&self.home, &Ask::LetGo).await?;
+            self.asks(Ask::LetGo).await?;
         }
         Ok(())
     }
@@ -129,7 +133,7 @@ impl Cup {
     async fn already(&self) -> Result<Option<On>> {
         let Some(Answer::On {
             name, connected, ..
-        }) = ask(&self.home, &Ask::Who).await?
+        }) = self.asks(Ask::Who).await?
         else {
             return Ok(None);
         };
@@ -141,7 +145,7 @@ impl Cup {
     async fn begin(&self, key: &str, how: How, with: Option<&Beside>) -> Result<Option<On>> {
         let give_up = Instant::now() + LONGEST_GOODBYE;
         loop {
-            return match start(self, key, with).await? {
+            return match self.start(key, with).await? {
                 Began::On { name } => Ok(Some(On { name, how })),
                 Began::Already => match self.already().await? {
                     Some(on) => Ok(Some(on)),
@@ -156,6 +160,26 @@ impl Cup {
                 Began::Away { why } => Err(anyhow!(why).context(NotOn::NoAstral)),
                 Began::Failed { why } => bail!("{why}"),
             };
+        }
+    }
+
+    async fn start(&self, key: &str, with: Option<&Beside>) -> Result<Began> {
+        match &self.stays {
+            Stays::Behind(program) => start(program, &self.home, key, with).await,
+            Stays::Within(house) => Ok(house.begin().await),
+            Stays::There => match self.asks(Ask::On).await? {
+                Some(Answer::Began(began)) => Ok(began),
+                Some(other) => bail!("Bombers answered something odd: {other:?}"),
+                None => bail!("Bombers isn't open. This goes on with it."),
+            },
+        }
+    }
+
+    /// None while it's off.
+    pub(crate) async fn asks(&self, what: Ask) -> Result<Option<Answer>> {
+        match &self.stays {
+            Stays::Within(house) => Ok(house.answer(what).await),
+            _ => ask(&self.home, &what).await,
         }
     }
 

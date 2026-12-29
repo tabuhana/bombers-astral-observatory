@@ -41,7 +41,7 @@ pub use files::{FILE_STAYS, LARGEST_FILE, safe_name};
 pub use friends::{Change, Changed, FRIENDS, Friends, Other, friend_code};
 pub use library::{
     FILES, LARGEST_LIST, LIBRARY, LIBRARY_KEY, LIST, LibraryKeys, List, Missing, Need, Opened,
-    SPARE_KEY, Sealed, Version, good_file, good_thing, good_version, newer,
+    SPARE_KEY, Sealed, Version, good_file, good_thing, good_version, inside, newer,
 };
 pub use lobbies::{
     End, Heard, Host, InLobby, Invite, Invited, LARGEST_KEPT, LARGEST_PLACE, LARGEST_SAID, Lobby,

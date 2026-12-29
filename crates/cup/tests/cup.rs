@@ -1,8 +1,8 @@
 //! The real `cup`, with a real Astral and a pretend Discord.
 
-mod computer;
+pub mod computer;
 #[path = "../../astral/tests/fake/mod.rs"]
-mod fake;
+pub mod fake;
 
 use std::fs;
 use std::path::Path;
@@ -11,8 +11,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use computer::{Cable, Computer, Is, Memory};
-use cup::{Act, Answer, Ask, Cup, Home, Keys, Program, Screen, ask, my_page, page};
+use computer::{Cable, Computer, Is, Memory, WITHIN};
+use cup::{Act, Answer, Ask, Cup, Home, Keys, Program, Screen, Stays, ask, my_page, page};
 use fake::Fake;
 use fake::buckets::DOT;
 use serde_json::{Value, json};
@@ -35,13 +35,9 @@ async fn on_and_off() {
     assert_eq!(computer.on().await, NEW);
     assert_eq!(computer.on().await, "You're already connected, Anju.");
     let sign = computer.cup.home.folder.join("cup.on");
-    assert!(
-        fs::read_to_string(&sign)
-            .unwrap()
-            .trim()
-            .parse::<u64>()
-            .is_ok()
-    );
+    let since = fs::read_to_string(&sign).ok();
+    let since = since.map(|since| since.trim().parse::<u64>().unwrap());
+    assert_eq!(since.is_none(), WITHIN);
     let bye = "You're disconnected. Goodbye, Anju!";
     assert_eq!(computer.off().await, bye);
     assert!(!sign.exists());
@@ -661,8 +657,12 @@ async fn closing_keeps_the_seat_and_only_leaving_gives_it_up() {
     all.kafei.off().await;
     let end = async { while let Ok(Some(_)) = plays.hear().await {} };
     timeout(Duration::from_secs(10), end).await.unwrap();
-    let none = Program::open(&all.kafei.cup.home).await.unwrap();
-    assert!(none.is_none(), "a program turned cup on");
+    // Bombers keeps its door open while it's off, and hangs up on whoever comes.
+    let hangs_up = match Program::open(&all.kafei.cup.home).await.unwrap() {
+        Some(program) => WITHIN && !matches!(program.hear().await, Ok(Some(_))),
+        None => !WITHIN,
+    };
+    assert!(hangs_up, "a program turned cup on");
 }
 
 /// The rest of fetching is tested with the library, in `../../library/tests`.
@@ -702,6 +702,9 @@ fn it_says_which_keys_of_the_library_are_built_in() {
 /// Bombers Notebook will read what `cup on` prints, so its end has to come.
 #[tokio::test]
 async fn whoever_reads_what_it_prints_is_not_left_waiting() {
+    if WITHIN {
+        return;
+    }
     let fake = Fake::start().await;
     let computer = Computer::new(&fake.url(""));
     computer.on().await;
@@ -732,7 +735,7 @@ async fn turns_on() {
     let cup = Cup {
         home: Home::new(set("TEST_HOME").into(), &set("TEST_ASTRAL")).unwrap(),
         keys: Arc::new(keys),
-        program: env!("CARGO_BIN_EXE_cup").into(),
+        stays: Stays::Behind(env!("CARGO_BIN_EXE_cup").into()),
         show: Box::new(|_| panic!("asked to sign in")),
         ask: Arc::new(|_| panic!("asked something")),
         here: Arc::new(|| None),
@@ -1047,7 +1050,9 @@ async fn a_screen_hears_of_friends_and_of_the_line() {
 
     kafei.off().await;
     assert_eq!(shows(&mut screen).await, None);
-    assert!(Screen::open(&kafei.cup.home).await.unwrap().is_none());
+    if let Some(mut screen) = Screen::open(&kafei.cup.home).await.unwrap() {
+        assert!(WITHIN && screen.hear().await.unwrap().is_none());
+    }
 }
 
 /// What a screen is told while `cup` turns on, and whether it did. It answers each
@@ -1179,6 +1184,9 @@ async fn goes_with(computer: &Computer) -> Option<u32> {
 
 #[tokio::test]
 async fn it_goes_off_with_the_program_it_was_turned_on_for() {
+    if WITHIN {
+        return;
+    }
     let fake = Fake::start().await;
     let computer = Computer::new(&fake.url(""));
     computer.on().await;
@@ -1216,6 +1224,9 @@ async fn it_goes_off_with_the_program_it_was_turned_on_for() {
 
 #[tokio::test]
 async fn it_does_not_come_on_for_a_program_that_has_ended() {
+    if WITHIN {
+        return;
+    }
     let fake = Fake::start().await;
     let computer = Computer::new(&fake.url(""));
     computer.on().await;
@@ -1233,6 +1244,9 @@ async fn it_does_not_come_on_for_a_program_that_has_ended() {
 
 #[tokio::test]
 async fn one_turned_on_by_hand_stays_when_bombers_closes() {
+    if WITHIN {
+        return;
+    }
     let fake = Fake::start().await;
     let computer = Computer::new(&fake.url(""));
     computer.on().await;

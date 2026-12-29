@@ -4,7 +4,7 @@ use std::io::{Error, ErrorKind};
 use std::marker::PhantomData;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -26,15 +26,15 @@ use tokio::io::{
 use tokio::time::timeout;
 
 use crate::Home;
-use crate::astral::Astral;
-use crate::calls::Calls;
-use crate::programs::Programs;
-use crate::talks::Talks;
+use crate::stay::Began;
+use crate::staying::Staying;
 
 const LONGEST: u64 = 1024 * 1024;
 const WAIT: Duration = Duration::from_secs(5);
 // Some answers come from Astral, which is given 10 seconds.
 const WAIT_FOR_ASTRAL: Duration = Duration::from_secs(15);
+// It tries that long, and may wait for whoever has to unlock the password store.
+const WAIT_FOR_LINE: Duration = Duration::from_secs(60);
 // And pictures two minutes.
 const WAIT_FOR_PICTURE: Duration = Duration::from_secs(125);
 const WAIT_FOR_FILE: Duration = Duration::from_secs(605);
@@ -44,6 +44,9 @@ const WAIT_FOR_FILE: Duration = Duration::from_secs(605);
 pub enum Ask {
     Who,
     Off,
+    /// It isn't on yet, and is there: inside Bombers, which goes on with the sign-in that
+    /// this computer has.
+    On,
     /// It no longer goes off with the program it was turned on for. Answered like `Who`.
     LetGo,
     Friends,
@@ -121,6 +124,7 @@ pub enum Ask {
 impl Ask {
     fn wait(&self) -> Duration {
         match self {
+            Self::On => WAIT_FOR_LINE,
             Self::Picture { .. } | Self::See { .. } | Self::SeeInChat { .. } => WAIT_FOR_PICTURE,
             Self::FetchWallpaper { .. } => WAIT_FOR_PICTURE,
             Self::SaveFromChat { .. } | Self::ChangeTheme(_) | Self::NextNote { .. } => {
@@ -142,6 +146,7 @@ pub enum Answer {
         with: Option<u32>,
     },
     Off,
+    Began(Began),
     Friends(Friends),
     Changed(Changed),
     Status(Status),
@@ -231,14 +236,14 @@ impl AsyncRead for Hears {
 }
 
 impl Program {
-    /// None when `cup` is off.
+    /// None when `cup` is off. Inside Bombers the first `hear` says so instead.
     pub async fn open(home: &Home) -> Result<Option<Self>> {
         Self::begin(home, &Ask::Play).await
     }
 }
 
 impl Phone {
-    /// None when `cup` is off.
+    /// None when `cup` is off. Inside Bombers the first `hear` says so instead.
     pub async fn open(home: &Home) -> Result<Option<Self>> {
         Self::begin(home, &Ask::Calls).await
     }
@@ -273,7 +278,7 @@ impl<S: Serialize, H: DeserializeOwned> Talk<S, H> {
 pub struct Screen(BufReader<Stream>);
 
 impl Screen {
-    /// None when `cup` is off.
+    /// None when `cup` is off. Inside Bombers the first `hear` says so instead.
     pub async fn open(home: &Home) -> Result<Option<Self>> {
         let Some(talk) = reach(home).await? else {
             return Ok(None);
@@ -327,105 +332,69 @@ pub fn open(home: &Home) -> Result<Listener> {
     Ok(door.create_tokio()?)
 }
 
-/// Answers until someone asks for off, and returns whoever is waiting to hear it.
-pub async fn answer(
-    door: Listener,
-    now: &Mutex<Answer>,
-    astral: &Astral,
-    programs: &Arc<Programs>,
-) -> Result<Stream> {
+/// Someone who came to the door, and what they asked first.
+pub struct Caller {
+    pub talk: Stream,
+    pub ask: Ask,
+    /// A program may have said more already.
+    early: Vec<u8>,
+}
+
+/// Whoever comes next and asks something that is understood.
+pub async fn next(door: &Listener) -> Result<Caller> {
     loop {
         let talk = door.accept().await?;
         let mut asks = BufReader::new(&talk);
         let asked = timeout(WAIT, read(&mut asks)).await;
-        // A program may have said more already.
         let early = asks.buffer().to_vec();
         let asked = asked.ok().and_then(Result::ok).flatten();
-        match asked.and_then(|line| serde_json::from_str(&line).ok()) {
-            Some(Ask::Off) => return Ok(talk),
-            Some(Ask::Play) => {
-                let programs = programs.clone();
-                tokio::spawn(async move { play(&talk, &early, &programs.talks).await });
-            }
-            Some(Ask::Calls) => {
-                let programs = programs.clone();
-                tokio::spawn(async move { call(&talk, &early, &programs.calls).await });
-            }
-            Some(Ask::Watch) => {
-                let programs = programs.clone();
-                tokio::spawn(async move {
-                    let (number, shows) = programs.screens.open();
-                    tokio::select! {
-                        () = closed(&talk) => {}
-                        () = pass_on(&talk, &shows) => {}
-                    }
-                    programs.screens.close(number);
-                });
-            }
-            Some(ask @ (Ask::Who | Ask::LetGo)) => {
-                let now = {
-                    let mut now = now.lock().unwrap_or_else(PoisonError::into_inner);
-                    if let (Ask::LetGo, Answer::On { with, .. }) = (ask, &mut *now) {
-                        *with = None;
-                    }
-                    now.clone()
-                };
-                // Whoever asked may have left already.
-                let _ = say(&talk, &now).await;
-            }
-            Some(Ask::Chat(what)) => {
-                let programs = programs.clone();
-                tokio::spawn(async move {
-                    let answer = Answer::from(programs.screens.does(what).await);
-                    let _ = say(&talk, &answer).await;
-                });
-            }
-            Some(Ask::ReadChat(what)) => {
-                let programs = programs.clone();
-                tokio::spawn(async move {
-                    let answer = Answer::from(programs.screens.look_up(what).await);
-                    let _ = say(&talk, &answer).await;
-                });
-            }
-            Some(Ask::Direct(what)) => {
-                let answer = match programs.directs.does(what) {
-                    Ok(with) => Answer::Direct(with),
-                    Err(why) => Answer::Trouble(why),
-                };
-                let _ = say(&talk, &answer).await;
-            }
-            // Astral can take a while, and nobody else should wait for that.
-            Some(ask) => {
-                let astral = astral.clone();
-                tokio::spawn(async move {
-                    let answer = astral.answer(ask).await;
-                    let answer = answer.unwrap_or_else(|why| Answer::Trouble(why.to_string()));
-                    let _ = say(&talk, &answer).await;
-                });
-            }
-            None => {}
+        if let Some(ask) = asked.and_then(|line| serde_json::from_str(&line).ok()) {
+            return Ok(Caller { talk, ask, early });
         }
     }
 }
 
-async fn play(talk: &Stream, early: &[u8], talks: &Talks) {
-    let (number, hears) = talks.open();
-    let said = |line: &str| match serde_json::from_str(line) {
-        Ok(play) => talks.asked(number, play),
-        Err(_) => talks.not_understood(number),
-    };
-    both_ways(talk, early, &hears, said).await;
-    talks.close(number);
-}
-
-async fn call(talk: &Stream, early: &[u8], calls: &Calls) {
-    let (number, hears) = calls.open();
-    let said = |line: &str| match serde_json::from_str(line) {
-        Ok(call) => calls.asked(number, call),
-        Err(_) => calls.not_understood(number),
-    };
-    both_ways(talk, early, &hears, said).await;
-    calls.close(number);
+/// Until they have their answer, or for as long as they talk.
+pub async fn serve(caller: Caller, staying: &Staying) {
+    let Caller { talk, ask, early } = caller;
+    let programs = &staying.programs;
+    match ask {
+        Ask::Play => {
+            let (number, hears) = programs.talks.open();
+            let said = |line: &str| match serde_json::from_str(line) {
+                Ok(play) => programs.talks.asked(number, play),
+                Err(_) => programs.talks.not_understood(number),
+            };
+            tokio::select! {
+                () = both_ways(&talk, &early, &hears, said) => {}
+                () = staying.until_gone() => {}
+            }
+            programs.talks.close(number);
+        }
+        Ask::Calls => {
+            let (number, hears) = programs.calls.open();
+            let said = |line: &str| match serde_json::from_str(line) {
+                Ok(call) => programs.calls.asked(number, call),
+                Err(_) => programs.calls.not_understood(number),
+            };
+            tokio::select! {
+                () = both_ways(&talk, &early, &hears, said) => {}
+                () = staying.until_gone() => {}
+            }
+            programs.calls.close(number);
+        }
+        Ask::Watch => {
+            let (number, shows) = programs.screens.open();
+            tokio::select! {
+                () = closed(&talk) => {}
+                () = pass_on(&talk, &shows) => {}
+                () = staying.until_gone() => {}
+            }
+            programs.screens.close(number);
+        }
+        // Whoever asked may have left already.
+        ask => drop(say(&talk, &staying.answer(ask).await).await),
+    }
 }
 
 /// Until the program closes, or takes nothing any more.
