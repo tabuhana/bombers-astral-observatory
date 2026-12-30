@@ -45,8 +45,9 @@ pub async fn limit(
     within(&astral.limit, from, request, next).await
 }
 
-/// For those that only answer someone signed in, about what is theirs. Everyone in one home
-/// shares it, with their phones and their computers.
+/// For those that only answer someone signed in, about what is theirs, and for the library,
+/// where many games are fetched at once. Everyone in one home shares it, with their phones
+/// and their computers.
 pub async fn at_home(
     State(astral): State<Arc<Astral>>,
     from: ConnectInfo<SocketAddr>,

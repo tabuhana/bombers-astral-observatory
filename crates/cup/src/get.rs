@@ -136,7 +136,7 @@ async fn fetch(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -> 
         .build()?;
     let library = Library { home, http, into };
 
-    let (list, old) = library.list(keys).await?;
+    let (list, old) = library.list_for(asked, keys).await?;
     let picks = list.picks(thing, asked.bombers).map_err(|why| match why {
         Missing::NotThere => not_there(),
         Missing::NewerBombers => no(
@@ -148,13 +148,10 @@ async fn fetch(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -> 
     let newest = list.with_needs(thing, picks[0], asked.bombers, &|_, _| true);
     let mut all_of_it = newest.ok_or_else(gone)?;
     // Without a list that's surely the newest, what's here is good enough.
-    if old.is_some() {
-        let here = |thing: &str, one: &Version| library.has(thing, one);
-        let there = picks.iter().filter(|one| library.has(thing, one));
-        let mut there = there.filter_map(|one| list.with_needs(thing, one, asked.bombers, &here));
-        if let Some(these) = there.next() {
-            all_of_it = these;
-        }
+    if old.is_some()
+        && let Some(these) = library.here(&list, asked)
+    {
+        all_of_it = these;
     }
     let to_come = library.missing(&all_of_it);
     let checked = old.is_none();
@@ -214,6 +211,35 @@ struct Library<'a> {
 }
 
 impl Library<'_> {
+    /// Tries again when it can't be reached and what was asked for isn't here either.
+    async fn list_for(&self, asked: &Get, keys: &LibraryKeys) -> Result<(List, Option<Not>), Not> {
+        let mut tries = 1;
+        loop {
+            let got = self.list(keys).await;
+            let why = match &got {
+                Ok((list, Some(why))) if !asked.check && self.here(list, asked).is_none() => {
+                    Some(why.why)
+                }
+                Ok(_) => None,
+                Err(why) => Some(why.why),
+            };
+            if why != Some(Reason::NoInternet) || tries == TRIES {
+                return got;
+            }
+            tries += 1;
+            sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// The newest that is here whole, with all it needs.
+    fn here<'a>(&self, list: &'a List, asked: &'a Get) -> Option<Things<'a>> {
+        let Get { thing, bombers, .. } = asked;
+        let has = |thing: &str, one: &Version| self.has(thing, one);
+        let picks = list.picks(thing, *bombers).ok()?;
+        let mut there = picks.into_iter().filter(|one| self.has(thing, one));
+        there.find_map(|one| list.with_needs(thing, one, *bombers, &has))
+    }
+
     /// With why it isn't surely the newest, when that's so.
     async fn list(&self, keys: &LibraryKeys) -> Result<(List, Option<Not>), Not> {
         let seen = self.home.folder.join(SEEN);

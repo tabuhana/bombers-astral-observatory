@@ -5,8 +5,8 @@ mod fake;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use astral::Pace;
@@ -422,6 +422,58 @@ async fn without_astral_what_is_here_goes_on_working() {
     assert_eq!(old, [is("fuse", "6.0.0", "fuse", false)]);
     assert_eq!(computer.is_told("desk").await, Reason::NoInternet);
     assert_eq!(never.is_told("fuse").await, Reason::NoInternet);
+}
+
+/// Astral behind a line that breaks as often as it's told to.
+async fn breaking(fake: &Fake, breaks: Arc<AtomicUsize>) -> String {
+    let line = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}", line.local_addr().unwrap());
+    let astral = fake
+        .url("")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_string();
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = line.accept().await {
+            if breaks
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
+            {
+                continue;
+            }
+            let mut to = tokio::net::TcpStream::connect(&astral).await.unwrap();
+            tokio::spawn(async move { tokio::io::copy_bidirectional(&mut from, &mut to).await });
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn a_line_that_breaks_once_is_not_the_end_of_it() {
+    let (fake, library) = start().await;
+    for thing in ["desk", "fuse"] {
+        put(&library, (thing, "1.0.0"), thing, 1, &[])
+            .await
+            .unwrap();
+    }
+    let breaks = Arc::new(AtomicUsize::new(1));
+    let mut computer = Computer::new(&fake, &library);
+    let address = breaking(&fake, breaks.clone()).await;
+    computer.home = Home::new(computer.home.folder.clone(), &address).unwrap();
+    let desk = here(&computer.gets("desk").await);
+    assert_eq!(desk, [is("desk", "1.0.0", "desk", true)]);
+
+    // Now with a list from before, and something that isn't here yet.
+    breaks.store(1, Ordering::SeqCst);
+    let fuse = here(&computer.gets("fuse").await);
+    assert_eq!(fuse, [is("fuse", "1.0.0", "fuse", true)]);
+
+    // What is here isn't kept waiting.
+    breaks.store(1, Ordering::SeqCst);
+    let desk = here(&computer.gets("desk").await);
+    assert_eq!(desk, [is("desk", "1.0.0", "desk", false)]);
 }
 
 #[tokio::test]
