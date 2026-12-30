@@ -120,12 +120,7 @@ pub async fn get(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -
 
 async fn fetch(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -> Result<(), Not> {
     let thing = &asked.thing;
-    let not_there = || {
-        no(
-            Reason::NotThere,
-            format!("There's no {thing} in the library."),
-        )
-    };
+    let not_there = || no(Reason::NotThere, "That isn't on Bombers' server right now.");
     if !good_thing(thing) {
         return Err(not_there());
     }
@@ -139,12 +134,14 @@ async fn fetch(home: &Home, keys: &LibraryKeys, asked: &Get, tell: Tell<'_>) -> 
     let (list, old) = library.list_for(asked, keys).await?;
     let picks = list.picks(thing, asked.bombers).map_err(|why| match why {
         Missing::NotThere => not_there(),
-        Missing::NewerBombers => no(
-            Reason::NewerBombers,
-            format!("{thing} needs a newer Bombers."),
-        ),
+        Missing::NewerBombers => no(Reason::NewerBombers, "This needs a newer Bombers."),
     })?;
-    let gone = || no(Reason::Broken, format!("Something {thing} needs is gone."));
+    let gone = || {
+        no(
+            Reason::Broken,
+            "Something this needs isn't on Bombers' server any more.",
+        )
+    };
     let newest = list.with_needs(thing, picks[0], asked.bombers, &|_, _| true);
     let mut all_of_it = newest.ok_or_else(gone)?;
     // Without a list that's surely the newest, what's here is good enough.
@@ -254,7 +251,7 @@ impl Library<'_> {
                 Some(opened) => Ok((text, opened)),
                 None => Err(no(
                     Reason::Broken,
-                    "The library's list isn't what it should be.",
+                    "What Bombers' server sent isn't what it should be, so nothing was changed.",
                 )),
             },
             Err(why) => Err(why),
@@ -264,7 +261,7 @@ impl Library<'_> {
             (Ok((_, opened)), Some(last)) if opened.older_than(&last) => {
                 let why = no(
                     Reason::Broken,
-                    "The library gave an older list than before.",
+                    "Bombers' server sent something older than before, so nothing was changed.",
                 );
                 Ok((last.list, Some(why)))
             }
@@ -280,7 +277,10 @@ impl Library<'_> {
     async fn fetch_list(&self) -> Result<String, Not> {
         let mut answer = self.ask(LIBRARY, 0).await?;
         if answer.status() == StatusCode::NOT_FOUND {
-            return Err(no(Reason::NotThere, "The library is still empty."));
+            return Err(no(
+                Reason::NotThere,
+                "That isn't on Bombers' server right now.",
+            ));
         }
         if !answer.status().is_success() {
             return Err(unreachable());
@@ -517,7 +517,7 @@ fn no(why: Reason, text: impl Into<String>) -> Not {
 fn unreachable() -> Not {
     no(
         Reason::NoInternet,
-        "The library can't be reached right now.",
+        "Bombers' server can't be reached right now.",
     )
 }
 
