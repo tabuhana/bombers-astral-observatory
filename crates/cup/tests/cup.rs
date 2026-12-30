@@ -665,6 +665,40 @@ async fn closing_keeps_the_seat_and_only_leaving_gives_it_up() {
     assert!(hangs_up, "a program turned cup on");
 }
 
+#[tokio::test]
+async fn what_a_program_says_as_it_closes_still_goes_out() {
+    let fake = Fake::start().await;
+    let mut all = playing(&fake).await;
+    for round in 0..10 {
+        // So much waits for it that it can't be told all when it closes.
+        for _ in 0..30 {
+            all.hosts.say(&say(&"x".repeat(8_000))).await.unwrap();
+        }
+        let first = heard(&all.plays, |heard| {
+            matches!(heard, Heard::Said { .. }).then_some(())
+        });
+        first.await;
+        let words = |number| format!("{round} {number} {}", "y".repeat(500));
+        for number in 0..100 {
+            all.plays.say(&say(&words(number))).await.unwrap();
+        }
+        drop(all.plays);
+        for number in 0..100 {
+            assert_eq!(said(&all.hosts).await, words(number));
+        }
+        lobby(&all.hosts, |lobby| !lobby.people[1].here).await;
+
+        all.plays = opens(&all.kafei).await;
+        let join = Play::Join {
+            lobby: all.lobby.id.clone(),
+            game: "connect-four".to_string(),
+            version: "6.0.0".to_string(),
+        };
+        all.plays.say(&join).await.unwrap();
+        lobby(&all.hosts, |lobby| lobby.people[1].here).await;
+    }
+}
+
 /// The rest of fetching is tested with the library, in `../../library/tests`.
 #[test]
 fn fetching_says_why_not_in_one_line() {

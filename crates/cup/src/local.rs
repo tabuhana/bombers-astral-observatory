@@ -402,7 +402,7 @@ pub async fn serve(caller: Caller, staying: &Staying) {
     }
 }
 
-/// Until the program closes, or takes nothing any more.
+/// Until the program closes, or is closed here.
 async fn both_ways<K: PartialEq>(
     talk: &Stream,
     early: &[u8],
@@ -421,11 +421,12 @@ async fn both_ways<K: PartialEq>(
     }
 }
 
+/// Until it's closed here. A program that closed takes nothing any more, but what it said
+/// before that may still have to be read.
 async fn pass_on<K: PartialEq>(talk: &Stream, waiting: &Outbox<K>) {
+    let mut takes = true;
     while let Some(line) = waiting.next().await {
-        if write(talk, &line).await.is_err() {
-            return;
-        }
+        takes = takes && write(talk, &line).await.is_ok();
     }
 }
 
