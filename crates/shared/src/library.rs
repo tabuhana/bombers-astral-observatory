@@ -19,8 +19,8 @@ pub const FILES: &str = "files";
 /// takes anything from the library until it has a newer `cup`.
 pub const LIBRARY_KEY: &str = "MKv6KTHZEfYTjz33Xzx1HluoJcHhcuY3XKYinNGQzqE";
 /// The same of the spare, which is on no PC: only the user has it, for when the one above is
-/// lost or somebody else has it. None until they made it.
-pub const SPARE_KEY: Option<&str> = None;
+/// lost or somebody else has it. None from when it was used until they made another.
+pub const SPARE_KEY: Option<&str> = Some("Dg8RR37RXwGpb83flb2oez-dj3htSplsl08Zamcx1L4");
 /// How big the list can be.
 pub const LARGEST_LIST: usize = 4 * 1024 * 1024;
 
@@ -266,7 +266,20 @@ fn windows_keeps(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use aws_lc_rs::signature::ParsedPublicKey;
+
     use super::*;
+
+    /// Pasted by hand, and only missed on the day the spare is needed.
+    #[test]
+    fn both_keys_are_whole() {
+        let LibraryKeys { key, spare } = LibraryKeys::built_in();
+        assert_ne!(Some(&key), spare.as_ref());
+        for key in [Some(key), spare].into_iter().flatten() {
+            let key = BASE64_URL_SAFE_NO_PAD.decode(key).unwrap();
+            assert!(ParsedPublicKey::new(&ED25519, key).is_ok());
+        }
+    }
 
     fn version(version: &str, bombers: u32, needs: &[(&str, &str)]) -> Version {
         let need = |(thing, version): &(&str, &str)| Need {

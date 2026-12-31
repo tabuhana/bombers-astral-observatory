@@ -359,40 +359,58 @@ pub async fn next(door: &Listener) -> Result<Caller> {
     }
 }
 
+/// A talk that is over once this is dropped, whether or not the other side read all of it.
+/// Windows would wait for that, and `interprocess` waits for one at a time: a program that
+/// reads nothing would keep all others from hearing that `cup` went off.
+struct Open(Stream);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            let Stream::NamedPipe(talk) = &self.0;
+            talk.inner().assume_flushed();
+        }
+    }
+}
+
 /// Until they have their answer, or for as long as they talk.
 pub async fn serve(caller: Caller, staying: &Staying) {
     let Caller { talk, ask, early } = caller;
     let programs = &staying.programs;
     match ask {
         Ask::Play => {
+            let talk = Open(talk);
             let (number, hears) = programs.talks.open();
             let said = |line: &str| match serde_json::from_str(line) {
                 Ok(play) => programs.talks.asked(number, play),
                 Err(_) => programs.talks.not_understood(number),
             };
             tokio::select! {
-                () = both_ways(&talk, &early, &hears, said) => {}
+                () = both_ways(&talk.0, &early, &hears, said) => {}
                 () = staying.until_gone() => {}
             }
             programs.talks.close(number);
         }
         Ask::Calls => {
+            let talk = Open(talk);
             let (number, hears) = programs.calls.open();
             let said = |line: &str| match serde_json::from_str(line) {
                 Ok(call) => programs.calls.asked(number, call),
                 Err(_) => programs.calls.not_understood(number),
             };
             tokio::select! {
-                () = both_ways(&talk, &early, &hears, said) => {}
+                () = both_ways(&talk.0, &early, &hears, said) => {}
                 () = staying.until_gone() => {}
             }
             programs.calls.close(number);
         }
         Ask::Watch => {
+            let talk = Open(talk);
             let (number, shows) = programs.screens.open();
             tokio::select! {
-                () = closed(&talk) => {}
-                () = pass_on(&talk, &shows) => {}
+                () = closed(&talk.0) => {}
+                () = pass_on(&talk.0, &shows) => {}
                 () = staying.until_gone() => {}
             }
             programs.screens.close(number);

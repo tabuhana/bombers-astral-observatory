@@ -1089,6 +1089,29 @@ async fn a_screen_hears_of_friends_and_of_the_line() {
     }
 }
 
+#[tokio::test]
+async fn a_screen_that_reads_nothing_keeps_nobody_waiting() {
+    let fake = Fake::start().await;
+    let computer = Computer::new(&fake.url(""));
+    computer.on().await;
+    let open = async || Screen::open(&computer.cup.home).await.unwrap().unwrap();
+    let mut asleep = [open().await, open().await, open().await];
+    let mut screen = open().await;
+    assert_eq!(
+        shows(&mut screen).await,
+        Some(News::Line { connected: true })
+    );
+    list(&mut screen).await;
+
+    computer.off().await;
+    assert_eq!(shows(&mut screen).await, None);
+    // What was said before that is still there for whoever wakes up.
+    for screen in &mut asleep {
+        assert_eq!(shows(screen).await, Some(News::Line { connected: true }));
+        while shows(screen).await.is_some() {}
+    }
+}
+
 /// What a screen is told while `cup` turns on, and whether it did. It answers each
 /// question with the next of `picks`, and closes when there is none.
 async fn signs_in(computer: &Computer, picks: &[Value]) -> (Vec<Value>, bool) {
