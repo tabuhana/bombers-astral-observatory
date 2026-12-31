@@ -11,13 +11,14 @@ use axum::serve::ListenerExt;
 use axum::{Json, Router};
 use bucket::Bucket;
 use shared::{
-    ADMIN, CLAIM, CONNECT, DEVICES, FRIENDS, GOT, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES, OLD,
-    Old, PHONE_CODE, PHONE_DIGITS, PICTURES, PLACES, PROFILE, QUICK, SIGN_IN, SPACE, STATUS, Start,
-    THEMES, WALLPAPERS,
+    ADMIN, CLAIM, CONNECT, DEVICES, FRIENDS, GET, GOT, LIBRARY, MESSAGE_FILES, MESSAGE_PICTURES,
+    OFFER, OLD, Old, PHONE_CODE, PHONE_DIGITS, PICTURES, PLACES, PROFILE, QUICK, SIGN_IN, SPACE,
+    STATUS, Start, THEMES, WALLPAPERS,
 };
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use tower_http::timeout::TimeoutLayer;
+use url::Url;
 
 use crate::admin;
 use crate::call::CallWaits;
@@ -91,6 +92,8 @@ pub struct Astral {
     /// Browsers that are at Discord.
     pub(crate) begun: OneUse<Begun>,
     pub(crate) site: Option<Site>,
+    /// How everyone else reaches Astral.
+    pub(crate) address: Option<Url>,
     /// The port of `keep_finding`, when there is one.
     pub(crate) finder: Option<u16>,
     pub(crate) pace: Pace,
@@ -165,6 +168,7 @@ impl Astral {
             pages: Pages::default(),
             begun: OneUse::new(AT_DISCORD),
             site: None,
+            address: None,
             finder: None,
             store,
             discord,
@@ -198,6 +202,12 @@ impl Astral {
 
     pub fn with_finder(self, finder: Option<u16>) -> Self {
         Self { finder, ..self }
+    }
+
+    /// Without one nobody comes over from the old Bombers.
+    pub fn with_address(self, address: Url) -> Self {
+        let address = Some(address);
+        Self { address, ..self }
     }
 
     /// Without one there's no website.
@@ -393,6 +403,8 @@ fn routes(astral: Arc<Astral>) -> Router {
     let library = Router::new()
         .route(LIBRARY, get(library::list))
         .route(&format!("{LIBRARY}/{{file}}"), get(library::file))
+        .route(&format!("{GET}/{OFFER}"), get(library::offer))
+        .route(&format!("{GET}/{{name}}"), get(library::offered_file))
         .layer(within(LONGEST))
         .layer(from_fn_with_state(astral.clone(), at_home));
     Router::new()

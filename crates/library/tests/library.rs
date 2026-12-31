@@ -10,10 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use astral::Pace;
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use cup::{Get, Home, Not, Reason, Told, get, still_good};
 use fake::{Fake, reach};
-use library::{Did, Library, New, Seal, go_over};
-use shared::{FILES, LIST, LibraryKeys, List, Need, Sealed, new_secret};
+use library::{Did, Library, New, Seal, Signed, go_over};
+use minisign::KeyPair;
+use shared::{FILES, LIST, LibraryKeys, List, Need, Offered, Sealed, new_secret};
 use tempfile::TempDir;
 
 const LEAD: &str = "Games Lead";
@@ -724,4 +727,149 @@ async fn what_came_can_be_checked_again_later() {
         spare: None,
     };
     assert!(still_good(&pc.home, &keys, &one, &folder).is_err());
+}
+
+/// The user, with an update key that was made up for this.
+struct Signer {
+    folder: TempDir,
+    keys: KeyPair,
+}
+
+impl Signer {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let keys = KeyPair::generate_unencrypted_keypair().unwrap();
+        Self { folder, keys }
+    }
+
+    fn public(&self) -> String {
+        BASE64_STANDARD.encode(self.keys.pk.to_box().unwrap().to_string())
+    }
+
+    /// Signs the way the old one's tools do, and puts the program there under `name`.
+    fn signs(&self, name: &str, signed_as: &str, program: &[u8]) -> PathBuf {
+        let comment = format!("timestamp:1798522159\tfile:{signed_as}");
+        let keys = &self.keys;
+        let signature =
+            minisign::sign(Some(&keys.pk), &keys.sk, program, Some(&comment), None).unwrap();
+        let path = self.folder.path().join(name);
+        fs::write(&path, program).unwrap();
+        let signature = BASE64_STANDARD.encode(signature.to_string());
+        fs::write(self.folder.path().join(format!("{name}.sig")), signature).unwrap();
+        path
+    }
+
+    fn reads(&self, path: &Path) -> anyhow::Result<Signed> {
+        Signed::read(path, &self.public())
+    }
+
+    /// Does what the old one's updater does with the answer.
+    async fn takes(&self, offered: &Offered) -> Vec<u8> {
+        let got = reqwest::get(&offered.url).await.unwrap();
+        assert_eq!(got.status(), 200);
+        assert_eq!(got.content_length(), Some(offered.size));
+        let program = got.bytes().await.unwrap().to_vec();
+        let text = |text: &str| String::from_utf8(BASE64_STANDARD.decode(text).unwrap()).unwrap();
+        let key = minisign_verify::PublicKey::decode(&text(&self.public())).unwrap();
+        let signature = minisign_verify::Signature::decode(&text(&offered.signature)).unwrap();
+        key.verify(&program, &signature, true).unwrap();
+        program
+    }
+}
+
+#[tokio::test]
+async fn whoever_has_the_old_bombers_gets_the_one_that_was_signed() {
+    let (fake, library) = start().await;
+    let user = Signer::new();
+    let asks = async |path: &str| reqwest::get(fake.url(path)).await.unwrap();
+    let offered = async || -> Offered {
+        let answer = asks("/get/bombers.json").await;
+        assert_eq!(answer.status(), 200);
+        answer.json().await.unwrap()
+    };
+    assert_eq!(asks("/get/bombers.json").await.status(), 404);
+    assert_eq!(asks("/get/Bombers-27.exe").await.status(), 404);
+
+    let first = user.signs("Bombers-27.exe", "Bombers-27.exe", b"twenty-seven");
+    library
+        .offer(user.reads(&first).unwrap(), LEAD)
+        .await
+        .unwrap();
+    let up = offered().await;
+    assert_eq!((up.version.as_str(), up.size), ("27.0.0", 12));
+    assert_eq!(up.url, fake.url("/get/Bombers-27.exe"));
+    assert_eq!(user.takes(&up).await, b"twenty-seven");
+    // It isn't a thing of the library, and nothing else can be had there.
+    assert!(library.list().await.unwrap().things.is_empty());
+    for other in ["Bombers-28.exe", "list.json", "log.json", "..%2Flog.json"] {
+        assert_eq!(
+            asks(&format!("/get/{other}")).await.status(),
+            404,
+            "{other}"
+        );
+    }
+
+    // The same again is no harm, and another one under its number isn't taken.
+    library
+        .offer(user.reads(&first).unwrap(), LEAD)
+        .await
+        .unwrap();
+    let other = user.signs("Bombers-27.exe", "Bombers-27.exe", b"something else");
+    assert!(
+        library
+            .offer(user.reads(&other).unwrap(), LEAD)
+            .await
+            .is_err()
+    );
+    assert_eq!(offered().await, up);
+
+    let next = user.signs("Bombers-28.exe", "Bombers-28.exe", b"twenty-eight");
+    library
+        .offer(user.reads(&next).unwrap(), LEAD)
+        .await
+        .unwrap();
+    assert_eq!(user.takes(&offered().await).await, b"twenty-eight");
+    assert_eq!(asks("/get/Bombers-27.exe").await.status(), 404);
+
+    library.no_offer(LEAD).await.unwrap();
+    assert_eq!(asks("/get/bombers.json").await.status(), 404);
+    assert_eq!(asks("/get/Bombers-28.exe").await.status(), 404);
+    library.no_offer(LEAD).await.unwrap();
+    // What was taken back doesn't come again when the bucket can't be asked.
+    fake.library.down.store(true, Ordering::SeqCst);
+    assert_eq!(asks("/get/bombers.json").await.status(), 503);
+    fake.library.down.store(false, Ordering::SeqCst);
+    let log = library.log().await.unwrap();
+    let did: Vec<_> = log.iter().map(|one| (one.did, &*one.version)).collect();
+    let expected = [
+        (Did::PutUp, "27"),
+        (Did::PutUp, "28"),
+        (Did::TookBack, "28"),
+    ];
+    assert_eq!(did, expected);
+}
+
+#[test]
+fn only_what_the_old_bombers_would_take_goes_up() {
+    let user = Signer::new();
+    let why = |path: &Path| user.reads(path).err().unwrap().to_string();
+    let name = "Bombers-27.exe";
+
+    let wrong = user.signs("Bombers.exe", "Bombers.exe", b"it");
+    assert!(why(&wrong).contains("wrong name"));
+    let old = user.signs(name, "install-bombers-27.exe", b"it");
+    assert!(why(&old).contains("signed as install-bombers-27.exe"));
+    let here = user.signs(name, name, b"it, bombers: only for the pc that made it");
+    assert!(why(&here).contains("only for trying"));
+
+    let good = user.signs(name, name, b"it");
+    assert_eq!(user.reads(&good).unwrap().offer.number, 27);
+    assert!(Signed::read(&good, library::UPDATE_KEY).is_err());
+    fs::write(&good, "It").unwrap();
+    assert!(why(&good).contains("isn't what was signed"));
+    let beside = user.folder.path().join("Bombers-27.exe.sig");
+    fs::write(&beside, "nonsense").unwrap();
+    assert!(why(&good).contains("isn't a signature"));
+    fs::remove_file(beside).unwrap();
+    assert!(why(&good).contains("sign it first"));
 }

@@ -21,7 +21,7 @@ pub struct Settings {
     /// over UDP.
     pub finder: Option<u16>,
     /// How everyone else reaches Astral.
-    address: Url,
+    pub address: Url,
     /// Where the website is, once there is one.
     site: Option<Url>,
     discord_id: String,

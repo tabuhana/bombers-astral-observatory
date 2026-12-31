@@ -142,6 +142,7 @@ impl Fake {
             astral
                 .with_bucket(Some(reach(&pictures)))
                 .with_library(Some(reach(&shelf)))
+                .with_address(format!("http://{address}").parse().unwrap())
                 .with_messages(Some(seal("A")))
                 .with_finder(Some(finder)),
         ));

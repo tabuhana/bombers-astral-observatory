@@ -150,6 +150,7 @@ async fn run() -> Result<()> {
         .with_messages(messages)
         .with_bucket(settings.pictures()?)
         .with_library(settings.library()?)
+        .with_address(settings.address.clone())
         .with_finder(settings.finder)
         .with_site(settings.site()?);
     let astral = Arc::new(astral);

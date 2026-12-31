@@ -2,6 +2,7 @@
 //! user's PC only, where the key is.
 
 mod manifest;
+mod offer;
 mod pack;
 mod seal;
 mod spare;
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use shared::{FILES, LARGEST_LIST, LIST, List, Sealed, Version, good_thing, good_version, newer};
 
 pub use crate::manifest::{New, Typed};
+pub use crate::offer::{Signed, UPDATE_KEY};
 use crate::pack::{Packed, pack};
 pub use crate::seal::Seal;
 pub use crate::spare::go_over;
@@ -234,7 +236,12 @@ impl Library {
     ) -> Result<()> {
         list.number += 1;
         let list = self.sealed(&list)?;
-        // Written down first: one line too many is better than one that's missing.
+        self.note(by, did, what).await?;
+        self.bucket.put(LIST, list).await
+    }
+
+    /// Written down first: one line too many is better than one that's missing.
+    async fn note(&self, by: &str, did: Did, what: &[(String, String)]) -> Result<()> {
         let mut log = self.log().await?;
         let when = Timestamp::now();
         log.extend(what.iter().map(|(thing, version)| Entry {
@@ -244,8 +251,7 @@ impl Library {
             thing: thing.clone(),
             version: version.clone(),
         }));
-        self.bucket.put(LOG, serde_json::to_vec(&log)?).await?;
-        self.bucket.put(LIST, list).await
+        self.bucket.put(LOG, serde_json::to_vec(&log)?).await
     }
 
     fn sealed(&self, list: &List) -> Result<Vec<u8>> {

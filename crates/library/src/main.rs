@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use library::{Did, New, Typed, lines, look};
+use library::{Did, New, Signed, Typed, UPDATE_KEY, lines, look};
 
 #[derive(Parser)]
 #[command(
@@ -64,6 +64,21 @@ enum Command {
         #[arg(long, requires = "by")]
         for_good: bool,
         /// Who does it: the session's name
+        #[arg(long)]
+        by: Option<String>,
+    },
+    /// Put up the Bombers that people with the old one go over to, only when the user said
+    /// so for exactly that one
+    ///
+    /// The user signs it first, with the old Bombers' update key. Its .sig lies beside it.
+    Offer {
+        /// Like Bombers-27.exe
+        #[arg(required_unless_present = "back")]
+        program: Option<PathBuf>,
+        /// Take back the one that is up
+        #[arg(long, conflicts_with = "program", requires = "by")]
+        back: bool,
+        /// Who does it: the session's name. Without it, it's only checked
         #[arg(long)]
         by: Option<String>,
     },
@@ -149,6 +164,7 @@ async fn run(command: Command) -> Result<String> {
             let say = |line: &str| println!("{line}");
             kept::library()?.delete((&thing, &version), by, say).await
         }
+        Command::Offer { program, by, .. } => offer(program, by).await,
         Command::List => list().await,
         Command::Log => log().await,
         Command::Key { copy: None, .. } => kept::public_half(),
@@ -168,6 +184,19 @@ async fn run(command: Command) -> Result<String> {
         Command::Spare { copy, for_good, .. } => kept::use_spare(&copy, for_good).await,
         Command::Bucket => kept::take_bucket().await,
     }
+}
+
+async fn offer(program: Option<PathBuf>, by: Option<String>) -> Result<String> {
+    let by = by.unwrap_or_default();
+    let Some(program) = program else {
+        return kept::library()?.no_offer(&by).await;
+    };
+    let signed = Signed::read(&program, UPDATE_KEY)?;
+    println!("{}", signed.said());
+    if by.is_empty() {
+        return Ok("Nothing was sent.".to_string());
+    }
+    kept::library()?.offer(signed, &by).await
 }
 
 async fn list() -> Result<String> {

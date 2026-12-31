@@ -12,10 +12,15 @@ use url::Url;
 const REGION: &str = "auto";
 const CONNECT: Duration = Duration::from_secs(10);
 const SILENT: Duration = Duration::from_secs(30);
+// Sending goes on for as long as it takes over a line this slow, in bytes a second.
+const SLOWEST: u64 = 50_000;
 const HEADERS: &str = "host;x-amz-content-sha256;x-amz-date";
 
 pub struct Bucket {
     http: Client,
+    /// Counts nothing as silence, since a bucket says nothing until it has all of a file.
+    sends: Client,
+    silent: Duration,
     /// With the bucket's name at the end.
     place: Url,
     key: Key,
@@ -28,12 +33,18 @@ struct Key {
 
 impl Bucket {
     pub fn new(place: Url, id: String, secret: String) -> Result<Self> {
-        let http = Client::builder()
-            .connect_timeout(CONNECT)
-            .read_timeout(SILENT)
-            .build()?;
-        let key = Key { id, secret };
-        Ok(Self { http, place, key })
+        Self::with(place, Key { id, secret }, SILENT)
+    }
+
+    fn with(place: Url, key: Key, silent: Duration) -> Result<Self> {
+        let client = || Client::builder().connect_timeout(CONNECT);
+        Ok(Self {
+            http: client().read_timeout(silent).build()?,
+            sends: client().build()?,
+            silent,
+            place,
+            key,
+        })
     }
 
     pub async fn put(&self, file: &str, bytes: Vec<u8>) -> Result<()> {
@@ -77,9 +88,14 @@ impl Bucket {
         let hash = hex(&Sha256::digest(&bytes));
         let now = Timestamp::now();
         let signed = self.key.sign(&method, &url, &hash, now, REGION)?;
-        let asked = self
-            .http
-            .request(method, url)
+        let asked = match method {
+            Method::PUT => {
+                let longest = Duration::from_secs(bytes.len() as u64 / SLOWEST);
+                self.sends.put(url).timeout(self.silent + longest)
+            }
+            _ => self.http.request(method, url),
+        };
+        let asked = asked
             .header("x-amz-date", date(now))
             .header("x-amz-content-sha256", hash)
             .header("authorization", signed)
@@ -170,6 +186,9 @@ fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
     use super::*;
 
     // Amazon's own examples, and its own made-up key.
@@ -188,6 +207,34 @@ mod tests {
         let link = key.link(url, Duration::from_secs(86400), now, "us-east-1");
         let signature = "aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404";
         assert!(link.unwrap().as_str().ends_with(signature));
+    }
+
+    #[tokio::test]
+    async fn a_file_that_takes_long_to_send_still_arrives() {
+        let door = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let place = format!("http://{}/library", door.local_addr().unwrap());
+        let (key, _) = example();
+        let silent = Duration::from_millis(300);
+        let bucket = Bucket::with(place.parse().unwrap(), key, silent).unwrap();
+        tokio::spawn(async move {
+            // One that takes its time, and one that never says anything.
+            for waits in [silent * 3, silent * 100] {
+                let (mut line, _) = door.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut some = [0; 1024];
+                    let _ = line.read(&mut some).await;
+                    tokio::time::sleep(waits).await;
+                    let answer =
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                    line.write_all(answer).await.unwrap();
+                    while line.read(&mut some).await.is_ok_and(|read| read > 0) {}
+                });
+            }
+        });
+
+        let two_seconds = vec![0; 2 * SLOWEST as usize];
+        bucket.put("big", two_seconds).await.unwrap();
+        assert!(bucket.put("small", vec![0; 10]).await.is_err());
     }
 
     // The two examples that sign only these headers.

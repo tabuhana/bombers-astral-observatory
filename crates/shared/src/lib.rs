@@ -12,6 +12,7 @@ mod lobbies;
 mod messages;
 mod name;
 mod news;
+mod offer;
 mod old;
 mod outbox;
 mod pictures;
@@ -55,6 +56,7 @@ pub use messages::{
 };
 pub use name::good_name;
 pub use news::News;
+pub use offer::{GET, OFFER, Offer, Offered, number_in};
 pub use old::{OLD, Old};
 pub use outbox::Outbox;
 pub use pictures::{LARGEST_PICTURE, PICTURES, picture_type};

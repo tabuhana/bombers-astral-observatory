@@ -14,6 +14,7 @@ base64.workspace = true
 clap.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 keyring.workspace = true
+minisign-verify = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -29,6 +30,7 @@ astral = { path = "../astral" }
 cup = { path = "../cup" }
 axum.workspace = true
 futures-util.workspace = true
+minisign = "0.7"
 reqwest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-std"] }
