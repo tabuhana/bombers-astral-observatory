@@ -23,7 +23,7 @@ url = { workspace = true, features = ["serde"] }
 zip.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
 
 [dev-dependencies]
 astral = { path = "../astral" }
@@ -41,7 +41,7 @@ name = "shelf"
 harness = false
 test = false
 
-# The workspace's, except that `hidden.rs` asks Windows for one thing Rust can't.
+# The workspace's, except that `hidden.rs` and `disk.rs` ask Windows for one thing each that Rust can't.
 [lints.rust]
 unsafe_code = "deny"
 

@@ -1,3 +1,4 @@
+mod disk;
 mod hidden;
 mod kept;
 
@@ -99,7 +100,7 @@ enum Command {
     ///
     /// For the user only. It's for when this PC's key is lost or somebody else has it.
     Spare {
-        /// Where it goes, like a file on a USB stick
+        /// Where it goes: a file on a USB stick, never on a disk of this PC
         copy: PathBuf,
         /// Seal everything with it from now on. Only shows what's in the library, without
         /// --for-good

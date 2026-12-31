@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use shared::{LIST, LibraryKeys, new_secret};
 use url::Url;
 
+use crate::disk::leaves_this_pc;
 use crate::hidden::hidden;
 
 const STORE: &str = "bombers-library";
@@ -71,6 +72,7 @@ pub fn make_key(copy: &Path) -> Result<String> {
 
 /// Makes the spare. What it writes is all there is of it.
 pub fn make_spare(copy: &Path) -> Result<String> {
+    leaves_this_pc(copy)?;
     let public = Seal::new(&write_new(copy)?)?.public();
     Ok(format!(
         "The spare is in {}, and nowhere else. Keep it away from this PC. The half that goes \
