@@ -390,6 +390,11 @@ fn routes(astral: Arc<Astral>) -> Router {
                 .layer(within(LONGEST_FILE)),
         )
         .layer(from_fn_with_state(astral.clone(), at_home));
+    let library = Router::new()
+        .route(LIBRARY, get(library::list))
+        .route(&format!("{LIBRARY}/{{file}}"), get(library::file))
+        .layer(within(LONGEST))
+        .layer(from_fn_with_state(astral.clone(), at_home));
     Router::new()
         .route("/health", get(health))
         .route(OLD, get(old))
@@ -404,8 +409,6 @@ fn routes(astral: Arc<Astral>) -> Router {
         .route(PLACES, post(look))
         .route(SPACE, get(space::mine::<Session>))
         .route(ADMIN, get(admin::everyone).post(admin::decide))
-        .route(LIBRARY, get(library::list))
-        .route(&format!("{LIBRARY}/{{file}}"), get(library::file))
         .route(
             PROFILE,
             get(profile::mine::<Session>).post(profile::edit::<Session>),
@@ -436,6 +439,7 @@ fn routes(astral: Arc<Astral>) -> Router {
         )
         .layer(from_fn_with_state(astral.clone(), limit))
         .merge(theirs)
+        .merge(library)
         .fallback(async || NOTHING_HERE)
         .layer(from_fn(to_the_end))
         .layer(DefaultBodyLimit::max(BIGGEST))
