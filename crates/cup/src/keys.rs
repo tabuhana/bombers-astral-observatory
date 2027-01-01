@@ -3,11 +3,13 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
-use keyring::{Entry, Error};
+use anyhow::{Context, Result};
 use url::Url;
 
 use crate::Home;
+
+/// What its sign-in is under in the password store.
+const PROGRAM: &str = "cup";
 
 /// Where the key that says who you are is kept.
 pub trait Keys: Send + Sync {
@@ -51,27 +53,15 @@ impl SystemKeys {
             astral: astral.to_string(),
         }
     }
-
-    fn entry(&self) -> Result<Entry> {
-        if let Err(error) = Entry::store_status() {
-            bail!("this computer's password store can't be used: {error}");
-        }
-        Ok(Entry::new("cup", &self.astral)?)
-    }
 }
 
 impl Keys for SystemKeys {
     fn load(&self) -> Result<Option<String>> {
-        match self.entry()?.get_password() {
-            Ok(key) => Ok(Some(key)),
-            Err(Error::NoEntry) => Ok(None),
-            Err(error) => Err(error).context("your sign-in couldn't be read"),
-        }
+        passwords::load(PROGRAM, &self.astral)
     }
 
     fn save(&self, key: &str) -> Result<()> {
-        let saved = self.entry()?.set_password(key);
-        saved.context("your sign-in couldn't be saved")
+        passwords::save(PROGRAM, &self.astral, key)
     }
 }
 

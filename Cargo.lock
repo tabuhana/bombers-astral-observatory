@@ -722,8 +722,8 @@ dependencies = [
  "image",
  "interprocess",
  "jiff",
- "keyring",
  "open",
+ "passwords",
  "quinn",
  "reqwest",
  "reqwest-websocket",
@@ -1643,7 +1643,7 @@ dependencies = [
  "cup",
  "futures-util",
  "jiff",
- "keyring",
+ "passwords",
  "reqwest",
  "serde",
  "serde_json",
@@ -1907,6 +1907,15 @@ name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
+
+[[package]]
+name = "passwords"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "keyring",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "percent-encoding"

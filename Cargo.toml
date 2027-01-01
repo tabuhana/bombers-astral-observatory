@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/shared", "crates/bucket", "crates/astral", "crates/cup", "crates/library"]
+members = ["crates/shared", "crates/bucket", "crates/passwords", "crates/astral", "crates/cup", "crates/library"]
 
 [workspace.package]
 edition = "2024"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 bucket = { path = "crates/bucket" }
+passwords = { path = "crates/passwords" }
 shared = { path = "crates/shared" }
 anyhow = "1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
