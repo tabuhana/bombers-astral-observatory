@@ -18,6 +18,7 @@ vps/                      how Astral runs there: the service, the nightly copy a
 .github/workflows/        checks every push; what is on main is what `astral-update` gets
 crates/shared/src/        what the two say to each other, written once
 crates/bucket/            where files are kept, signed the way S3 wants
+crates/passwords/         the computer's own password store, one at a time over every program of Bombers
 crates/astral/src/        a library, and `astral` over it
   settings.rs             read from the environment, everything wrong said at once
   app.rs                  the routes, and what every request is held to
@@ -62,7 +63,7 @@ crates/cup/src/           a library, and `cup` over it
   astral.rs               what the part that stays on asks Astral for
   local.rs                how the commands talk to the part that stays on
   get.rs, unpack.rs       fetching from the library. Needs no `cup` that is on
-  keys.rs                 the computer's own password store
+  keys.rs                 your sign-in, in the computer's own password store
   home.rs                 its folder, Astral's address, and one `cup` at a time
 crates/cup/tests/         the real `cup` with a real Astral. `table.rs` is for trying a game
                           against both: it's started by hand

@@ -7,7 +7,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use bucket::Bucket;
-use keyring::{Entry, Error};
 use library::{Library, Seal, go_over};
 use serde::{Deserialize, Serialize};
 use shared::{LIST, LibraryKeys, new_secret};
@@ -165,21 +164,9 @@ pub async fn take_bucket() -> Result<String> {
 }
 
 fn load(what: &str) -> Result<Option<String>> {
-    match entry(what)?.get_password() {
-        Ok(kept) => Ok(Some(kept)),
-        Err(Error::NoEntry) => Ok(None),
-        Err(error) => Err(error).context("this PC's password store can't be read"),
-    }
+    passwords::load(STORE, what)
 }
 
 fn save(what: &str, kept: &str) -> Result<()> {
-    let saved = entry(what)?.set_password(kept);
-    saved.context("this PC's password store didn't take it")
-}
-
-fn entry(what: &str) -> Result<Entry> {
-    if let Err(error) = Entry::store_status() {
-        bail!("this PC's password store can't be used: {error}");
-    }
-    Ok(Entry::new(STORE, what)?)
+    passwords::save(STORE, what, kept)
 }
